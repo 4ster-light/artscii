@@ -1,21 +1,12 @@
-{ inputs, ... }:
+{ ... }:
 {
   perSystem =
     {
       pkgs,
-      lib,
-      system,
+      crane,
       ...
     }:
     let
-      crane = import ../crane.nix {
-        inherit
-          inputs
-          pkgs
-          lib
-          system
-          ;
-      };
       inherit (crane)
         artscii
         artscii-web
