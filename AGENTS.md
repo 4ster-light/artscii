@@ -142,7 +142,8 @@ The `checks` output is what CI runs:
 
 | Check        | What it does                                                 |
 | ------------ | ------------------------------------------------------------ |
-| `artscii`    | Builds the CLI (`--features video`), same as a release build |
+| `artscii`      | Builds the CLI (`--features video,audio`), same as a release build |
+| `cli-no-audio` | `cargo check` for the CLI (`--no-default-features --features video`) |
 | `fmt`        | `cargo fmt --all -- --check` over the workspace               |
 | `clippy`     | `clippy --all-targets -D warnings` (workspace, minus web)     |
 | `test`       | `cargo test` (workspace, minus web)                          |

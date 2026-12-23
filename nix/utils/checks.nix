@@ -1,31 +1,22 @@
-{ inputs, ... }:
+{ ... }:
 {
   perSystem =
     {
-      pkgs,
-      lib,
-      system,
+      crane,
       ...
     }:
     let
-      crane = import ../crane.nix {
-        inherit
-          inputs
-          pkgs
-          lib
-          system
-          ;
-      };
       inherit (crane)
         artscii
         artscii-web
         binName
         cargoArtifacts
+        cliPackage
         commonArgs
         version
+        wasmCommonArgs
         webCargoArtifacts
         webPackage
-        webSource
         ;
     in
     {
@@ -33,8 +24,21 @@
       # workflow can never drift apart.
       checks = {
         # Building the CLI is itself a check: it also exercises the release
-        # build (video feature included).
+        # build (video and audio features included).
         inherit artscii;
+
+        # Catch feature-gating regressions for headless/static-ffmpeg builds
+        # that disable `audio` (cpal/ALSA).
+        cli-no-audio = crane.craneLib.mkCargoDerivation (
+          commonArgs
+          // {
+            pname = "${binName}-no-audio-check";
+            inherit version;
+            inherit cargoArtifacts;
+            buildPhaseCargoCommand = "cargo check --profile release --locked -p ${cliPackage.name} --no-default-features --features video";
+            doInstallCargoArtifacts = false;
+          }
+        );
 
         fmt = crane.craneLib.cargoFmt {
           pname = "${binName}-fmt";
@@ -77,13 +81,11 @@
         # artscii-web is excluded above because it only builds for wasm, so it
         # gets its own clippy run on the wasm target plus a full Trunk build.
         web-clippy = crane.craneLib.cargoClippy (
-          commonArgs
+          wasmCommonArgs
           // {
             pname = "${webPackage.name}-clippy";
             inherit version;
-            src = webSource;
             cargoArtifacts = webCargoArtifacts;
-            CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
             cargoExtraArgs = "--locked -p ${webPackage.name}";
             cargoClippyExtraArgs = "--all-targets -- --deny warnings";
           }

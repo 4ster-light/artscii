@@ -1,8 +1,8 @@
 # Shared Crane build context for every per-system output.
 #
-# This is a plain function rather than a flake-parts module so that the
-# package, check, and dev-shell modules can each pull exactly the artifacts
-# they need without going through `perSystem` module arguments.
+# Instantiated once per system in `flake.nix` and passed through
+# `perSystem._module.args.crane` so the package, check, and dev-shell modules
+# can each pull the artifacts they need.
 {
   inputs,
   pkgs,
@@ -57,7 +57,7 @@ let
 
   # Only the files cargo cares about, plus the assets the web build needs.
   # Avoids rebuilding the world when a README changes.
-  webAssets = [
+  webAssetPaths = map (asset: toString (root + "/${asset}")) [
     "crates/artscii-web/index.html"
     "crates/artscii-web/style.css"
   ];
@@ -78,26 +78,35 @@ let
     filter =
       path: type:
       ignoreNix path
-      && (
-        (craneLib.filterCargoSources path type)
-        || lib.any (asset: lib.hasSuffix asset (toString path)) webAssets
-      );
+      && ((craneLib.filterCargoSources path type) || lib.elem (toString path) webAssetPaths);
   };
 
-  commonArgs = {
-    src = cargoSource;
+  baseArgs = {
     strictDeps = true;
-    nativeBuildInputs = with pkgs; [
-      pkg-config
-      libclang
-    ];
-    # ALSA is Linux-only; on macOS cpal uses the system CoreAudio.
-    buildInputs = [ pkgs.ffmpeg ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.alsa-lib ];
-    LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-  }
-  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-    BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc_dev}/include";
   };
+
+  # Keep the WASM build free of native C dependencies (ffmpeg, alsa-lib,
+  # libclang) so nixpkgs updates to those packages do not invalidate its cache.
+  wasmCommonArgs = baseArgs // {
+    src = webSource;
+    CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
+  };
+
+  commonArgs =
+    baseArgs
+    // {
+      src = cargoSource;
+      nativeBuildInputs = with pkgs; [
+        pkg-config
+        libclang
+      ];
+      # ALSA is Linux-only; on macOS cpal uses the system CoreAudio.
+      buildInputs = [ pkgs.ffmpeg ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.alsa-lib ];
+      LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
+    }
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+      BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc_dev}/include";
+    };
 
   # Dependencies of every non-web workspace member, compiled once.
   cargoArtifacts = craneLib.buildDepsOnly (
@@ -123,25 +132,21 @@ let
 
   # Dependencies for the web crate, compiled for the wasm target.
   webCargoArtifacts = craneLib.buildDepsOnly (
-    commonArgs
+    wasmCommonArgs
     // {
       pname = "${webPackage.name}-deps";
       inherit version;
-      src = webSource;
-      CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
       cargoExtraArgs = "--locked -p artscii-web";
       doCheck = false;
     }
   );
 
   artscii-web = craneLib.buildTrunkPackage (
-    commonArgs
+    wasmCommonArgs
     // {
       pname = webPackage.name;
       inherit version;
-      src = webSource;
       cargoArtifacts = webCargoArtifacts;
-      CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
       wasm-bindgen-cli = wasmBindgenCli;
 
       # The workspace root is a virtual manifest with no root package, so
@@ -172,8 +177,8 @@ in
     craneLib
     version
     wasmBindgenCli
+    wasmCommonArgs
     webCargoArtifacts
     webPackage
-    webSource
     ;
 }

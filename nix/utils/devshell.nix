@@ -1,22 +1,13 @@
-{ inputs, ... }:
+{ ... }:
 {
   perSystem =
     {
       pkgs,
-      lib,
-      system,
       config,
+      crane,
       ...
     }:
     let
-      crane = import ../crane.nix {
-        inherit
-          inputs
-          pkgs
-          lib
-          system
-          ;
-      };
       inherit (crane) artscii wasmBindgenCli;
     in
     {
