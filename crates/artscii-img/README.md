@@ -44,13 +44,12 @@ let _html = result.to_html();
 
 ## Features
 
-| Flag  | Effect                                                             |
-| ----- | ------------------------------------------------------------------ |
-| `cli` | Enables `to_ansi()` (depends on `colored`) and `artscii-core/cli`. |
+| Flag  | Effect                                             |
+| ----- | -------------------------------------------------- |
+| `cli` | Enables `to_ansi()` and `artscii-core/cli`.        |
 
-The `cli` feature pulls in `colored` for ANSI terminal coloring. Leave it
-disabled for server, WASM, or any other non-terminal environment — the rest of
-the crate compiles and works without it.
+Leave `cli` disabled for server, WASM, or any other non-terminal environment —
+the rest of the crate compiles and works without it.
 
 ## Using from another Rust project
 

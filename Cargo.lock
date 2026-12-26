@@ -171,7 +171,6 @@ name = "artscii-img"
 version = "2.1.0"
 dependencies = [
  "artscii-core",
- "colored",
  "html-escape 0.3.1",
  "image",
  "thiserror 2.0.21",
