@@ -17,7 +17,7 @@
 %global archive_name %{name}-%{version}%{?prerelease}
 
 Name:           artscii
-Version:        2.1.0
+Version:        2.1.1
 Release:        %{?rc:0.%{rc}}%{!?rc:1}%{?dist}
 Summary:        Convert images and videos to ASCII art
 
@@ -66,6 +66,9 @@ install -Dpm0755 target/release/artscii %{buildroot}%{_bindir}/artscii
 %{_bindir}/artscii
 
 %changelog
+* Sat Dec 26 2026 4ster-light <4ster.dev@proton.me> - 2.1.1-1
+- Update to 2.1.1 (fix ANSI truecolor output outside a terminal).
+
 * Mon Nov 02 2026 4ster-light <4ster.dev@proton.me> - 2.1.0-1
 - Update to 2.1.0 (audio playback split into an "audio" feature).
 
