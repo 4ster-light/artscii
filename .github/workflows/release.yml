@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v2.1.1)"
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   verify:
@@ -11,11 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Compare tag with [workspace.package] version
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml \
             | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)
           if [ -z "$version" ]; then
@@ -24,9 +35,9 @@ jobs:
           fi
           # v2.1.0-rc.1 must be built from a workspace version of 2.1.0
           base="${tag%%-*}"
-          echo "tag=$GITHUB_REF_NAME workspace-version=$version (compared: $base)"
+          echo "tag=$RELEASE_TAG workspace-version=$version (compared: $base)"
           if [ "$base" != "$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
+            echo "::error::tag $RELEASE_TAG does not match workspace version $version"
             exit 1
           fi
 
@@ -62,6 +73,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -236,11 +249,12 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: |
             ./artscii-*
           # Tags with a pre-release suffix (for example v2.1.0-rc.1) must not
           # be published as the latest release.
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   checksums:
     name: Aggregate checksums
@@ -256,14 +270,15 @@ jobs:
         run: |
           mkdir -p sums
           cd sums
-          gh release download "${{ github.ref_name }}" --pattern '*.sha256'
+          gh release download "$RELEASE_TAG" --pattern '*.sha256'
           cat ./*.sha256 > SHA256SUMS
 
       - name: Upload SHA256SUMS
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: sums/SHA256SUMS
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   copr:
     name: Build RPM in COPR
@@ -273,6 +288,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Install tooling
         run: |
@@ -296,7 +313,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           if [ "${tag#*-}" != "$tag" ]; then
             # Release candidate: the testing project gets a spec that hardcodes
             # the v2.1.0-rc.1 source tag and a 0.<n> release (so each RC
@@ -335,10 +352,12 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Build image
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           docker build \
             --file packaging/container/Containerfile \
             --tag "ghcr.io/${{ github.repository }}:${tag}-${{ matrix.arch }}" \
@@ -346,7 +365,7 @@ jobs:
 
       - name: Push image
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
           docker push "ghcr.io/${{ github.repository }}:${tag}-${{ matrix.arch }}"
@@ -363,7 +382,7 @@ jobs:
         env:
           DOCKER_CLI_EXPERIMENTAL: enabled
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           image="ghcr.io/${{ github.repository }}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
