@@ -49,25 +49,31 @@ impl AsciiResult {
 
     /// Render as ANSI-coloured terminal text.
     ///
-    /// Requires the `cli` feature (depends on `colored`). If the conversion
-    /// was not configured with `colored = true`, this falls back to plain text.
+    /// Requires the `cli` feature. Always emits 24-bit truecolor ANSI escape
+    /// sequences when `self.colored` is `true`, regardless of whether stdout
+    /// is a terminal or `NO_COLOR` is set. If the conversion was not
+    /// configured with `colored = true`, this falls back to plain text.
     #[cfg(feature = "cli")]
     pub fn to_ansi(&self) -> String {
-        use colored::Colorize;
+        use std::fmt::Write;
 
         if !self.colored {
             return self.to_plain_text();
         }
 
-        let mut result = String::new();
+        // ~24 bytes per cell for "\x1b[38;2;255;255;255m" + char + "\x1b[0m"
+        let mut result = String::with_capacity(self.width * self.height * 24 + self.height);
 
         for y in 0..self.height {
             for x in 0..self.width {
                 let i = y * self.width + x;
                 let c = self.chars[i];
                 let color = self.colors[i];
-                let colored_char = c.to_string().truecolor(color[0], color[1], color[2]);
-                result.push_str(&colored_char.to_string());
+                let _ = write!(
+                    result,
+                    "\x1b[38;2;{};{};{}m{}\x1b[0m",
+                    color[0], color[1], color[2], c
+                );
             }
             result.push('\n');
         }
@@ -275,5 +281,38 @@ mod tests {
         config.resolution = 0.5;
         config.contrast = 0.0;
         assert!(config.validate().is_err());
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn test_to_ansi_emits_truecolor_escapes() {
+        let result = AsciiResult {
+            width: 2,
+            height: 1,
+            chars: vec!['#', '@'],
+            colors: vec![Rgb([255, 0, 128]), Rgb([10, 20, 30])],
+            colored: true,
+        };
+
+        assert_eq!(
+            result.to_ansi(),
+            "\x1b[38;2;255;0;128m#\x1b[0m\x1b[38;2;10;20;30m@\x1b[0m\n"
+        );
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn test_to_ansi_plain_when_uncolored() {
+        let result = AsciiResult {
+            width: 2,
+            height: 1,
+            chars: vec!['#', '@'],
+            colors: vec![Rgb([255, 0, 128]), Rgb([10, 20, 30])],
+            colored: false,
+        };
+
+        let ansi = result.to_ansi();
+        assert_eq!(ansi, result.to_plain_text());
+        assert!(!ansi.contains('\x1b'));
     }
 }
