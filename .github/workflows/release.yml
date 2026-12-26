@@ -129,19 +129,51 @@ jobs:
           echo "FFMPEG_LIB_DIR=${prefix}/lib" >> $GITHUB_ENV
           echo "FFMPEG_INCLUDE_DIR=${prefix}/include" >> $GITHUB_ENV
 
-      - name: Install system dependencies (macOS x86_64)
+      - name: Restore static FFmpeg (macOS x86_64)
+        if: matrix.target == 'x86_64-apple-darwin'
+        id: ffmpeg-macos-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/ff-macos-x86_64
+          key: ffmpeg-static-${{ matrix.target }}-release-9.0-v1
+
+      - name: Build static FFmpeg (macOS x86_64)
+        if: matrix.target == 'x86_64-apple-darwin' && steps.ffmpeg-macos-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 -b release/9.0 -q https://github.com/FFmpeg/FFmpeg /tmp/ffmpeg-src
+          cd /tmp/ffmpeg-src
+          # In-tree codecs only, static, and --disable-x86asm so this step never
+          # touches Homebrew (Tier 3 Intel macOS builds ffmpeg + python@3.15
+          # from source and fails on pre-existing python symlinks).
+          if ! ./configure \
+              --disable-shared --enable-static \
+              --disable-programs --disable-doc --disable-debug \
+              --disable-network --disable-autodetect \
+              --disable-x86asm \
+              --prefix=/tmp/ff-macos-x86_64 \
+              --libdir=/tmp/ff-macos-x86_64/lib > /tmp/ff-configure.log 2>&1; then
+            echo "::error::ffmpeg configure failed"
+            tail -n 60 /tmp/ff-configure.log
+            exit 1
+          fi
+          if ! make -j"$(sysctl -n hw.ncpu)" > /tmp/ff-make.log 2>&1; then
+            echo "::error::ffmpeg build failed"
+            tail -n 80 /tmp/ff-make.log
+            exit 1
+          fi
+          make install > /tmp/ff-install.log 2>&1 || { tail -n 30 /tmp/ff-install.log; exit 1; }
+
+      - name: Configure FFmpeg environment (macOS x86_64)
         if: matrix.target == 'x86_64-apple-darwin'
         run: |
-          softwareupdate --install-rosetta --agree-to-license 2>/dev/null || true
-          if ! arch -x86_64 /usr/local/bin/brew --version &>/dev/null; then
-            arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/null
-          fi
-          arch -x86_64 /usr/local/bin/brew install ffmpeg
-          echo "FFMPEG_LIB_DIR=/usr/local/opt/ffmpeg/lib" >> $GITHUB_ENV
-          echo "FFMPEG_INCLUDE_DIR=/usr/local/opt/ffmpeg/include" >> $GITHUB_ENV
-          echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
-          echo "PKG_CONFIG_SYSROOT_DIR=/usr/local" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=/usr/local/opt/ffmpeg/lib/pkgconfig" >> $GITHUB_ENV
+          {
+            echo "FFMPEG_DIR=/tmp/ff-macos-x86_64"
+            echo "FFMPEG_LIB_DIR=/tmp/ff-macos-x86_64/lib"
+            echo "FFMPEG_INCLUDE_DIR=/tmp/ff-macos-x86_64/include"
+            echo "PKG_CONFIG_PATH=/tmp/ff-macos-x86_64/lib/pkgconfig"
+            echo "PKG_CONFIG_ALL_STATIC=1"
+          } >> "$GITHUB_ENV"
 
       - name: Install system dependencies (Windows)
         if: runner.os == 'Windows'
@@ -235,7 +267,7 @@ jobs:
 
   copr:
     name: Build RPM in COPR
-    needs: build
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -288,7 +320,7 @@ jobs:
 
   container:
     name: Build container image
-    needs: build
+    needs: verify
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
