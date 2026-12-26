@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v2.1.1)"
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   verify:
@@ -11,11 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Compare tag with [workspace.package] version
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml \
             | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)
           if [ -z "$version" ]; then
@@ -24,9 +35,9 @@ jobs:
           fi
           # v2.1.0-rc.1 must be built from a workspace version of 2.1.0
           base="${tag%%-*}"
-          echo "tag=$GITHUB_REF_NAME workspace-version=$version (compared: $base)"
+          echo "tag=$RELEASE_TAG workspace-version=$version (compared: $base)"
           if [ "$base" != "$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
+            echo "::error::tag $RELEASE_TAG does not match workspace version $version"
             exit 1
           fi
 
@@ -62,6 +73,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -129,19 +142,51 @@ jobs:
           echo "FFMPEG_LIB_DIR=${prefix}/lib" >> $GITHUB_ENV
           echo "FFMPEG_INCLUDE_DIR=${prefix}/include" >> $GITHUB_ENV
 
-      - name: Install system dependencies (macOS x86_64)
+      - name: Restore static FFmpeg (macOS x86_64)
+        if: matrix.target == 'x86_64-apple-darwin'
+        id: ffmpeg-macos-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/ff-macos-x86_64
+          key: ffmpeg-static-${{ matrix.target }}-release-9.0-v1
+
+      - name: Build static FFmpeg (macOS x86_64)
+        if: matrix.target == 'x86_64-apple-darwin' && steps.ffmpeg-macos-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 -b release/9.0 -q https://github.com/FFmpeg/FFmpeg /tmp/ffmpeg-src
+          cd /tmp/ffmpeg-src
+          # In-tree codecs only, static, and --disable-x86asm so this step never
+          # touches Homebrew (Tier 3 Intel macOS builds ffmpeg + python@3.15
+          # from source and fails on pre-existing python symlinks).
+          if ! ./configure \
+              --disable-shared --enable-static \
+              --disable-programs --disable-doc --disable-debug \
+              --disable-network --disable-autodetect \
+              --disable-x86asm \
+              --prefix=/tmp/ff-macos-x86_64 \
+              --libdir=/tmp/ff-macos-x86_64/lib > /tmp/ff-configure.log 2>&1; then
+            echo "::error::ffmpeg configure failed"
+            tail -n 60 /tmp/ff-configure.log
+            exit 1
+          fi
+          if ! make -j"$(sysctl -n hw.ncpu)" > /tmp/ff-make.log 2>&1; then
+            echo "::error::ffmpeg build failed"
+            tail -n 80 /tmp/ff-make.log
+            exit 1
+          fi
+          make install > /tmp/ff-install.log 2>&1 || { tail -n 30 /tmp/ff-install.log; exit 1; }
+
+      - name: Configure FFmpeg environment (macOS x86_64)
         if: matrix.target == 'x86_64-apple-darwin'
         run: |
-          softwareupdate --install-rosetta --agree-to-license 2>/dev/null || true
-          if ! arch -x86_64 /usr/local/bin/brew --version &>/dev/null; then
-            arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/null
-          fi
-          arch -x86_64 /usr/local/bin/brew install ffmpeg
-          echo "FFMPEG_LIB_DIR=/usr/local/opt/ffmpeg/lib" >> $GITHUB_ENV
-          echo "FFMPEG_INCLUDE_DIR=/usr/local/opt/ffmpeg/include" >> $GITHUB_ENV
-          echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
-          echo "PKG_CONFIG_SYSROOT_DIR=/usr/local" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=/usr/local/opt/ffmpeg/lib/pkgconfig" >> $GITHUB_ENV
+          {
+            echo "FFMPEG_DIR=/tmp/ff-macos-x86_64"
+            echo "FFMPEG_LIB_DIR=/tmp/ff-macos-x86_64/lib"
+            echo "FFMPEG_INCLUDE_DIR=/tmp/ff-macos-x86_64/include"
+            echo "PKG_CONFIG_PATH=/tmp/ff-macos-x86_64/lib/pkgconfig"
+            echo "PKG_CONFIG_ALL_STATIC=1"
+          } >> "$GITHUB_ENV"
 
       - name: Install system dependencies (Windows)
         if: runner.os == 'Windows'
@@ -204,11 +249,12 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: |
             ./artscii-*
           # Tags with a pre-release suffix (for example v2.1.0-rc.1) must not
           # be published as the latest release.
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   checksums:
     name: Aggregate checksums
@@ -224,23 +270,26 @@ jobs:
         run: |
           mkdir -p sums
           cd sums
-          gh release download "${{ github.ref_name }}" --pattern '*.sha256'
+          gh release download "$RELEASE_TAG" --pattern '*.sha256'
           cat ./*.sha256 > SHA256SUMS
 
       - name: Upload SHA256SUMS
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: sums/SHA256SUMS
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   copr:
     name: Build RPM in COPR
-    needs: build
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Install tooling
         run: |
@@ -264,7 +313,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           if [ "${tag#*-}" != "$tag" ]; then
             # Release candidate: the testing project gets a spec that hardcodes
             # the v2.1.0-rc.1 source tag and a 0.<n> release (so each RC
@@ -288,7 +337,7 @@ jobs:
 
   container:
     name: Build container image
-    needs: build
+    needs: verify
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -303,10 +352,12 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Build image
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           docker build \
             --file packaging/container/Containerfile \
             --tag "ghcr.io/${{ github.repository }}:${tag}-${{ matrix.arch }}" \
@@ -314,7 +365,7 @@ jobs:
 
       - name: Push image
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
           docker push "ghcr.io/${{ github.repository }}:${tag}-${{ matrix.arch }}"
@@ -331,7 +382,7 @@ jobs:
         env:
           DOCKER_CLI_EXPERIMENTAL: enabled
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           image="ghcr.io/${{ github.repository }}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
