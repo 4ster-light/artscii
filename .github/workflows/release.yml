@@ -379,16 +379,20 @@ jobs:
       packages: write
     steps:
       - name: Create and push manifest
-        env:
-          DOCKER_CLI_EXPERIMENTAL: enabled
         run: |
           tag="${RELEASE_TAG#v}"
           image="ghcr.io/${{ github.repository }}"
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          docker manifest create "$image:$tag" "$image:${tag}-amd64" "$image:${tag}-arm64"
-          docker manifest push "$image:$tag"
+          # buildx imagetools handles OCI manifest lists (with attestations)
+          # emitted by modern docker build, which `docker manifest create` rejects.
+          docker buildx imagetools create \
+            -t "$image:$tag" \
+            "$image:${tag}-amd64" \
+            "$image:${tag}-arm64"
           if [ "${tag#*-}" = "$tag" ]; then
-            docker manifest create "$image:latest" "$image:${tag}-amd64" "$image:${tag}-arm64"
-            docker manifest push "$image:latest"
+            docker buildx imagetools create \
+              -t "$image:latest" \
+              "$image:${tag}-amd64" \
+              "$image:${tag}-arm64"
           fi
