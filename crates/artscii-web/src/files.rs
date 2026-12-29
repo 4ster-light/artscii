@@ -1,5 +1,6 @@
 //! Browser file IO: uploads, downloads, and clipboard.
 
+use artscii_img::{ImageLimits, load_image_from_bytes_with_limits};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -7,16 +8,37 @@ use web_sys::{Event, File};
 
 use crate::state::AppState;
 
+/// Upper bound on uploaded file size in the browser WASM runtime (25 MiB).
+const MAX_WEB_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
+fn web_image_limits() -> ImageLimits {
+    ImageLimits {
+        max_file_bytes: MAX_WEB_FILE_BYTES,
+        max_width: 8_192,
+        max_height: 8_192,
+        max_decode_alloc_bytes: 128 * 1024 * 1024,
+        max_output_cells: 1_000_000,
+    }
+}
+
 /// Decode an uploaded image file into app state.
 ///
-/// Reads via the `Blob.arrayBuffer()` promise: `FileReader.result()` yields
-/// an `ArrayBuffer`, not a `Uint8Array`, so the old `dyn_ref` cast failed
-/// silently.
+/// Enforces [`MAX_WEB_FILE_BYTES`] and decoded dimension limits before reading
+/// into WASM linear memory, and reads via `Blob.arrayBuffer()`.
 pub fn read_file(file: File, state: AppState) {
     if !file.type_().starts_with("image/") {
         state
             .error
             .set(Some("unsupported file type — please drop an image".into()));
+        return;
+    }
+
+    let size = file.size();
+    if !size.is_finite() || size < 0.0 || size > MAX_WEB_FILE_BYTES as f64 {
+        state.error.set(Some(format!(
+            "image is too large — maximum supported size is {} MiB",
+            MAX_WEB_FILE_BYTES / (1024 * 1024)
+        )));
         return;
     }
 
@@ -35,9 +57,11 @@ pub fn read_file(file: File, state: AppState) {
         match JsFuture::from(file.array_buffer()).await {
             Ok(buf) => {
                 let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-                match image::load_from_memory(&bytes) {
+                match load_image_from_bytes_with_limits(&bytes, &web_image_limits()) {
                     Ok(img) => state.image.set(Some(img)),
-                    Err(_) => state.error.set(Some("couldn't decode that image".into())),
+                    Err(err) => state
+                        .error
+                        .set(Some(format!("couldn't decode that image: {err}"))),
                 }
             }
             Err(_) => state.error.set(Some("couldn't read that file".into())),

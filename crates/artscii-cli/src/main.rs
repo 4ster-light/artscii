@@ -1,5 +1,7 @@
 //! Command-line interface for ArtSCII — converts images and videos to ASCII art.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 mod cli;
 mod output;
 
@@ -8,7 +10,7 @@ use clap::Parser;
 
 use artscii_img::{convert_image, load_image};
 #[cfg(feature = "video")]
-use artscii_video::{convert_video, render_video};
+use artscii_video::{VideoCodecUsed, convert_video, encode_video_with_report};
 
 use cli::Cli;
 use output::{print_header, print_info, write_output};
@@ -17,7 +19,7 @@ fn main() -> Result<()> {
     let args = Cli::parse();
 
     #[cfg(all(feature = "video", not(feature = "audio")))]
-    if args.video && args.preserve_audio {
+    if args.video && args.preserve_audio && !args.quiet {
         eprintln!(
             "note: this build has no audio playback support; --preserve-audio still copies audio into MP4 output"
         );
@@ -28,7 +30,11 @@ fn main() -> Result<()> {
         {
             let config = args.to_video_config();
             let conversion = convert_video(&config).context("Failed to convert video to ASCII")?;
-            render_video(&conversion, args.output.as_deref()).context("Failed to render video")?;
+            let report = encode_video_with_report(&conversion, args.output.as_deref())
+                .context("Failed to render video")?;
+            if report.codec == Some(VideoCodecUsed::Mpeg4Fallback) && !args.quiet {
+                eprintln!("note: no H.264 encoder available, exporting MPEG-4 Part 2 instead");
+            }
             return Ok(());
         }
         #[cfg(not(feature = "video"))]

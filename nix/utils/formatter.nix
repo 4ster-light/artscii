@@ -1,6 +1,7 @@
-{ ... }:
-{
-  perSystem = { pkgs, ... }: {
-    formatter = pkgs.nixfmt-tree;
-  };
+_: {
+  perSystem =
+    { pkgs, ... }:
+    {
+      formatter = pkgs.nixfmt-tree;
+    };
 }

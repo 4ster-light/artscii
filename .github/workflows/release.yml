@@ -14,6 +14,9 @@ on:
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Verify tag matches workspace version
@@ -38,6 +41,11 @@ jobs:
           echo "tag=$RELEASE_TAG workspace-version=$version (compared: $base)"
           if [ "$base" != "$version" ]; then
             echo "::error::tag $RELEASE_TAG does not match workspace version $version"
+            exit 1
+          fi
+          spec=$(awk '/^Version:/{print $2; exit}' packaging/fedora/artscii.spec)
+          if [ "$spec" != "$version" ]; then
+            echo "::error::packaging/fedora/artscii.spec Version ($spec) does not match workspace version ($version)"
             exit 1
           fi
 
@@ -139,8 +147,8 @@ jobs:
         run: |
           brew install ffmpeg
           prefix=$(brew --prefix ffmpeg)
-          echo "FFMPEG_LIB_DIR=${prefix}/lib" >> $GITHUB_ENV
-          echo "FFMPEG_INCLUDE_DIR=${prefix}/include" >> $GITHUB_ENV
+          echo "FFMPEG_LIB_DIR=${prefix}/lib" >> "$GITHUB_ENV"
+          echo "FFMPEG_INCLUDE_DIR=${prefix}/include" >> "$GITHUB_ENV"
 
       - name: Restore static FFmpeg (macOS x86_64)
         if: matrix.target == 'x86_64-apple-darwin'
@@ -208,7 +216,7 @@ jobs:
           target="${{ matrix.target }}"
           upper=$(echo "$target" | tr 'a-z-' 'A-Z_')
           lower=$(echo "$target" | tr '-' '_')
-          musl_inc=$(ls -d /usr/include/*-linux-musl | head -n1)
+          musl_inc=$(find /usr/include -maxdepth 1 -type d -name '*-linux-musl' | head -n1)
           export PKG_CONFIG_PATH=/tmp/ff-static/lib/pkgconfig
           export PKG_CONFIG_ALL_STATIC=1
           export PKG_CONFIG_ALLOW_CROSS=1
@@ -250,6 +258,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
           files: |
             ./artscii-*
           # Tags with a pre-release suffix (for example v2.1.0-rc.1) must not
@@ -271,13 +280,14 @@ jobs:
           mkdir -p sums
           cd sums
           gh release download "$RELEASE_TAG" --pattern '*.sha256'
-          cat ./*.sha256 > SHA256SUMS
+          cat ./*.sha256 > SHA256SUMS.txt
 
-      - name: Upload SHA256SUMS
+      - name: Upload SHA256SUMS.txt
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          files: sums/SHA256SUMS
+          generate_release_notes: true
+          files: sums/SHA256SUMS.txt
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   copr:

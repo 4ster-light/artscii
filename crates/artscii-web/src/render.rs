@@ -1,55 +1,13 @@
 //! HTML rendering of conversion results for the live preview.
 
-use std::fmt::Write as _;
-
 use artscii_img::AsciiResult;
 
 /// Render the ASCII grid as an HTML fragment for the preview pane.
 ///
-/// The character ramp (` .,:;i1tfLCG08@`) contains no HTML-special
-/// characters; [`push_escaped`] keeps the output valid if that ever changes.
+/// Delegates to [`AsciiResult::to_html_fragment`] so HTML escaping and span
+/// formatting stay single-sourced in `artscii-img`.
 pub fn render_fragment(result: &AsciiResult) -> String {
-    let per_char = if result.colored { 48 } else { 1 };
-    let mut out = String::with_capacity(result.chars.len() * per_char + result.height);
-
-    if result.colored {
-        for y in 0..result.height {
-            for x in 0..result.width {
-                let i = y * result.width + x;
-                let rgb = result.colors[i];
-                write!(
-                    out,
-                    "<span style=\"color:rgb({},{},{})\">",
-                    rgb[0], rgb[1], rgb[2]
-                )
-                .expect("writing to a String cannot fail");
-                push_escaped(&mut out, result.chars[i]);
-                out.push_str("</span>");
-            }
-            out.push_str("<br>");
-        }
-    } else {
-        for y in 0..result.height {
-            for x in 0..result.width {
-                push_escaped(&mut out, result.chars[y * result.width + x]);
-            }
-            out.push('\n');
-        }
-    }
-
-    out
-}
-
-/// Append `c` to `out`, escaping HTML-significant characters.
-fn push_escaped(out: &mut String, c: char) {
-    match c {
-        '&' => out.push_str("&amp;"),
-        '<' => out.push_str("&lt;"),
-        '>' => out.push_str("&gt;"),
-        '"' => out.push_str("&quot;"),
-        '\'' => out.push_str("&#39;"),
-        _ => out.push(c),
-    }
+    result.to_html_fragment()
 }
 
 #[cfg(test)]

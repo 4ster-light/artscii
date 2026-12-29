@@ -1,0 +1,35 @@
+name: Feature Request
+description: Suggest a new feature, format, or improvement for ArtSCII
+title: "[FEATURE] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What problem does this solve, or what workflow would it improve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the CLI flags, library API, or UI behavior you envision.
+    validations:
+      required: true
+  - type: checkboxes
+    id: crates
+    attributes:
+      label: Affected areas
+      options:
+        - label: "`artscii-core` (config, errors, dithering, fs)"
+        - label: "`artscii-img` (image conversion & formatters)"
+        - label: "`artscii-video` (video decode/encode/audio)"
+        - label: "`artscii-cli` (CLI binary)"
+        - label: "`artscii-web` (WASM web app)"
+        - label: "Nix flake / packaging / CI"
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.

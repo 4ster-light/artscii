@@ -21,7 +21,7 @@ updates:
           - "minor"
           - "patch"
 
-  # flake.lock: nixpkgs (nixos-26.05 point releases), crane, rust-overlay,
+  # flake.lock: nixpkgs (nixos-26.11), crane, rust-overlay,
   # flake-parts, as one grouped PR per month.
   - package-ecosystem: "nix"
     directory: "/"
@@ -39,7 +39,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     commit-message:
       prefix: "ci(deps)"
     groups:

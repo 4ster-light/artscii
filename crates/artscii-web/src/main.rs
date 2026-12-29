@@ -1,3 +1,7 @@
+//! Browser-based WASM interface for ArtSCII built with Leptos (CSR).
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 mod app;
 mod components;
 mod files;

@@ -1,7 +1,7 @@
-{ ... }:
-{
+_: {
   perSystem =
     {
+      pkgs,
       crane,
       ...
     }:
@@ -9,14 +9,18 @@
       inherit (crane)
         artscii
         artscii-web
+        baseArgs
         binName
         cargoArtifacts
         cliPackage
         commonArgs
+        nixSource
         version
         wasmCommonArgs
         webCargoArtifacts
+        webHostCargoArtifacts
         webPackage
+        webSource
         ;
     in
     {
@@ -33,9 +37,19 @@
           commonArgs
           // {
             pname = "${binName}-no-audio-check";
-            inherit version;
-            inherit cargoArtifacts;
+            inherit version cargoArtifacts;
             buildPhaseCargoCommand = "cargo check --profile release --locked -p ${cliPackage.name} --no-default-features --features video";
+            doInstallCargoArtifacts = false;
+          }
+        );
+
+        # Catch feature-gating regressions for image-only CLI builds (no FFmpeg/ALSA).
+        cli-image-only = crane.craneLib.mkCargoDerivation (
+          commonArgs
+          // {
+            pname = "${binName}-image-only-check";
+            inherit version cargoArtifacts;
+            buildPhaseCargoCommand = "cargo check --profile release --locked -p ${cliPackage.name} --no-default-features";
             doInstallCargoArtifacts = false;
           }
         );
@@ -50,10 +64,9 @@
           commonArgs
           // {
             pname = "${binName}-clippy";
-            inherit version;
-            inherit cargoArtifacts;
+            inherit version cargoArtifacts;
             cargoExtraArgs = "--locked --workspace --exclude artscii-web";
-            cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+            cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
 
@@ -61,8 +74,7 @@
           commonArgs
           // {
             pname = "${binName}-test";
-            inherit version;
-            inherit cargoArtifacts;
+            inherit version cargoArtifacts;
             cargoExtraArgs = "--locked --workspace --exclude artscii-web";
           }
         );
@@ -71,15 +83,15 @@
           commonArgs
           // {
             pname = "${binName}-doc";
-            inherit version;
-            inherit cargoArtifacts;
+            inherit version cargoArtifacts;
+            # craneLib.cargoDoc already appends `--no-deps` via `cargoDocExtraArgs`.
             cargoExtraArgs = "--locked --workspace --exclude artscii-web";
-            RUSTDOCFLAGS = "--deny warnings";
+            RUSTDOCFLAGS = "-D warnings";
           }
         );
 
-        # artscii-web is excluded above because it only builds for wasm, so it
-        # gets its own clippy run on the wasm target plus a full Trunk build.
+        # artscii-web is excluded above because its release target is wasm, so it
+        # gets its own wasm clippy check, pure-Rust host unit tests, and full Trunk build.
         web-clippy = crane.craneLib.cargoClippy (
           wasmCommonArgs
           // {
@@ -87,11 +99,40 @@
             inherit version;
             cargoArtifacts = webCargoArtifacts;
             cargoExtraArgs = "--locked -p ${webPackage.name}";
-            cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+            cargoClippyExtraArgs = "--all-targets -- -D warnings";
+          }
+        );
+
+        web-test = crane.craneLib.cargoTest (
+          baseArgs
+          // {
+            src = webSource;
+            pname = "${webPackage.name}-test";
+            inherit version;
+            cargoArtifacts = webHostCargoArtifacts;
+            cargoExtraArgs = "--locked -p ${webPackage.name}";
           }
         );
 
         web-build = artscii-web;
+
+        # Offline-safe Nix formatting and static analysis inside `nix flake check`.
+        nix-lint =
+          pkgs.runCommand "${binName}-nix-lint"
+            {
+              nativeBuildInputs = with pkgs; [
+                nixfmt
+                statix
+                deadnix
+              ];
+            }
+            ''
+              cd ${nixSource}
+              nixfmt --check flake.nix $(find nix -name '*.nix' | sort)
+              statix check .
+              deadnix --fail flake.nix nix
+              touch $out
+            '';
       };
     };
 }

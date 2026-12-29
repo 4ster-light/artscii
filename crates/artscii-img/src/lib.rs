@@ -15,9 +15,14 @@
 //! # Ok::<(), artscii_img::ArtsciiImgError>(())
 //! ```
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 pub mod converter;
 pub mod error;
 
-pub use artscii_core::{ArtsciiError, ConvertConfig, DitheringStrategy};
-pub use converter::{AsciiResult, convert_image, load_image};
+pub use artscii_core::{ArtsciiError, ConvertConfig, DitheringStrategy, PathPolicy};
+pub use converter::{
+    AsciiResult, ImageLimits, convert_image, convert_image_with_limits, load_image,
+    load_image_from_bytes_with_limits, load_image_from_reader_with_limits, load_image_with_limits,
+};
 pub use error::{ArtsciiImgError, Result};

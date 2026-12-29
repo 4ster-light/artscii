@@ -15,7 +15,7 @@ pub(crate) fn clamp_font_size(size: u32) -> u32 {
 }
 
 /// Conversion parameters shown in the sidebar.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     pub resolution: RwSignal<f64>,
     pub contrast: RwSignal<f64>,
@@ -52,7 +52,7 @@ impl Settings {
 }
 
 /// Signals and derived values shared by every component.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct AppState {
     pub image: RwSignal<Option<image::DynamicImage>>,
     pub file_name: RwSignal<Option<String>>,

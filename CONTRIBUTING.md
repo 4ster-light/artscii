@@ -5,8 +5,9 @@
 ```bash
 git clone git@github.com:4ster-light/artscii.git
 cd artscii
-nix develop          # pinned toolchain + ffmpeg, ALSA, clang, trunk, ...
-nix flake check      # everything CI runs
+nix develop          # pinned toolchain + ffmpeg, ALSA, clang, trunk, just, ...
+just check           # fmt + clippy (native & wasm) + doc + tests
+nix flake check      # full offline flake gate (includes nix-lint)
 ```
 
 ## How the repository fits together
@@ -44,7 +45,7 @@ flowchart TD
     verify --> bins["build<br/>Linux, macOS, Windows binaries"]
     verify --> image["container<br/>amd64 + arm64"]
     verify --> copr["copr<br/>SRPM, six chroots"]
-    bins --> release["GitHub release<br/>assets + SHA256SUMS"]
+    bins --> release["GitHub release<br/>assets + SHA256SUMS.txt"]
     image --> manifest["multi-arch manifest"]
     manifest --> ghcr["ghcr.io/4ster-light/artscii"]
     copr -->|"stable tag"| stable["COPR 4ster-light/artscii"]
@@ -72,14 +73,14 @@ Common labels are `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`,
 `ci`, `chore`, `style`, `revert` and `packaging`. Dependabot branches keep
 their generated names.
 
-| Branch                | Purpose                                                    | Lifetime            |
-| --------------------- | ---------------------------------------------------------- | ------------------- |
-| `main`                | Always releasable. Everything merges here.                 | forever             |
-| `feat/<title>`        | New behaviour                                              | hours to days       |
-| `fix/<title>`         | Bug fixes                                                  | hours to days       |
-| `packaging/<title>`   | Spec, Containerfile, workflows, `install.sh`               | hours to days       |
-| `chore/<title>`       | Lockfile, toolchain, docs, tooling                         | hours to days       |
-| `release/<major>.<minor>` | Stabilisation of one minor (RC fixes, hotfixes)        | RC.1 until X.Y.0 ships |
+| Branch                    | Purpose                                         | Lifetime               |
+| ------------------------- | ----------------------------------------------- | ---------------------- |
+| `main`                    | Always releasable. Everything merges here.      | forever                |
+| `feat/<title>`            | New behaviour                                   | hours to days          |
+| `fix/<title>`             | Bug fixes                                       | hours to days          |
+| `packaging/<title>`       | Spec, Containerfile, workflows, `install.sh`    | hours to days          |
+| `chore/<title>`           | Lockfile, toolchain, docs, tooling              | hours to days          |
+| `release/<major>.<minor>` | Stabilisation of one minor (RC fixes, hotfixes) | RC.1 until X.Y.0 ships |
 
 - Branch from `main`, keep the branch short, delete it after merging.
 - Cut `release/<major>.<minor>` only when you actually need it: while RC fixes
@@ -102,7 +103,9 @@ merge takes the title as the commit message.
 
 `main` is protected:
 
-- the `nix flake check` status check must pass
+- the required checks (`nix-check`, `MSRV (1.88)`,
+  `Cross-platform (macos-latest)`, `Cross-platform (windows-latest)`, and
+  `Lint workflows and Markdown`) must pass
 - history must stay linear, so only squash merges are enabled and the head
   branch is deleted automatically
 - force pushes and deletions are blocked
@@ -120,12 +123,15 @@ does not duplicate the gate. If you do push directly to `main`, run
 
 | Check | Where | Covers |
 | --- | --- | --- |
-| `nix flake check` | `.github/workflows/ci.yml` | formatting, clippy `-D warnings`, workspace tests, `cargo doc`, web clippy, Trunk build, the CLI build itself |
-| `nix fmt -- --ci` | `.github/workflows/ci.yml` | Nix formatting (deliberately outside the flake) |
-| packaging version guard | `.github/workflows/ci.yml` | `packaging/fedora/artscii.spec` `Version:` equals `[workspace.package]` |
-| tag version guard | `.github/workflows/release.yml` | the pushed tag matches `[workspace.package]` |
+| `nix-check` | `.github/workflows/checks.yml` | `nix flake check` (`fmt`, `clippy`, `test`, `doc --no-deps`, `cli-no-audio`, `cli-image-only`, `artscii`, `web-clippy`, `web-test`, `web-build`, `nix-lint`), packaging version guard, `wasm-bindgen` pin guard |
+| `msrv` | `.github/workflows/checks.yml` | Declared `rust-version` (`1.88`) compatibility on pure-Rust, image-only CLI, and WASM crates |
+| `cross-platform` | `.github/workflows/checks.yml` | `macos-latest` and `windows-latest` unit tests |
+| `lint-repo` | `.github/workflows/checks.yml` | `actionlint` and `markdownlint-cli2` |
+| `cargo-deny` & `cargo-audit` | `.github/workflows/security.yml` | License, ban, source, and RustSec advisory checks (PR + weekly) |
+| tag & spec guard | `.github/workflows/release.yml` | Pushed tag and `artscii.spec` match `[workspace.package]` |
 
-Run the first two locally before pushing; they are the same commands CI runs.
+Run `just check`, `just deny`, `just audit`, `just lint-repo`, and
+`nix flake check --keep-going` locally before opening or updating a PR.
 
 ## Releases
 
@@ -139,8 +145,13 @@ To prepare a release:
 
 1. Bump both versions, move the spec `%changelog` entry, commit as
    `chore(release): prepare X.Y.Z`.
-2. Push `main`, then tag. The tag must match the workspace version:
+2. Verify `just check`, `just deny`, `just audit`, and `nix flake check --keep-going`.
+3. Push `main`, then tag. The tag must match the workspace version:
    `vX.Y.Z` for a release, `vX.Y.Z-rc.N` for a candidate.
+4. Once `.github/workflows/release.yml` finishes publishing the GitHub Release
+   (with `generate_release_notes: true` and `SHA256SUMS.txt`), prepend curated
+   release highlights (including any breaking changes and install notes) on top
+   of GitHub's generated changelog.
 
 What each tag produces:
 
@@ -165,8 +176,11 @@ candidate is broken or superseded (`gh release delete vX.Y.Z-rc.N
 ## Verify changes
 
 ```bash
-nix flake check          # fmt + clippy + tests + docs + web checks
-nix fmt -- --ci          # Nix file formatting (not part of flake check)
+just check               # fmt + clippy (native & wasm) + doc + tests
+just deny                # cargo-deny policy check
+just audit               # RustSec advisory audit
+just lint-repo           # actionlint + markdownlint-cli2 + nix-lint
+nix flake check          # full offline flake check suite (includes nix-lint)
 nix build .#artscii      # CLI at ./result/bin/artscii
 nix build .#artscii-web  # static site at ./result
 ```
@@ -236,3 +250,6 @@ nix/                  # flake modules and shared build context
 ## Need help?
 
 Open an issue before a larger refactor if you want to discuss the shape first.
+See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and threat model,
+[`docs/packaging.md`](docs/packaging.md) for packaging internals, and
+[`docs/benchmarks.md`](docs/benchmarks.md) for performance benchmarking.

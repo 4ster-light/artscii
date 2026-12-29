@@ -1,19 +1,70 @@
-use image::{DynamicImage, GenericImageView, Rgb};
+//! Image-to-ASCII conversion and output formatters.
 
-use artscii_core::ConvertConfig;
+use std::fs::File;
+use std::io::{Cursor, Read};
+use std::path::Path;
+
+use image::{DynamicImage, GenericImageView, ImageReader, Rgb};
+
+use artscii_core::{ArtsciiError, ConvertConfig, PathPolicy};
 
 use crate::error::{ArtsciiImgError, Result};
 
 const ASCII_CHARS: &str = " .,:;i1tfLCG08@";
 const ASCII_CHARS_INVERTED: &str = "@80GCLft1i;:,. ";
 
+/// Maximum initial buffer pre-allocation (16 MiB) for formatted outputs so
+/// untrusted/huge dimensions cannot trigger an immediate OOM allocation.
+const MAX_PREALLOC_BYTES: usize = 16 * 1024 * 1024;
+
+/// Resource limits applied when loading and converting images.
+///
+/// These defaults protect CLI, embedded library, and WASM callers against
+/// decompression bombs and excessive allocations from untrusted inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageLimits {
+    /// Maximum encoded input file size in bytes (default: 64 MiB).
+    pub max_file_bytes: u64,
+    /// Maximum decoded image width in pixels (default: 16,384).
+    pub max_width: u32,
+    /// Maximum decoded image height in pixels (default: 16,384).
+    pub max_height: u32,
+    /// Maximum allocation allowed inside the `image` decoder (default: 256 MiB).
+    pub max_decode_alloc_bytes: u64,
+    /// Maximum number of ASCII output cells (`width * height`, default: 4,000,000).
+    pub max_output_cells: usize,
+}
+
+impl Default for ImageLimits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: 64 * 1024 * 1024,
+            max_width: 16_384,
+            max_height: 16_384,
+            max_decode_alloc_bytes: 256 * 1024 * 1024,
+            max_output_cells: 4_000_000,
+        }
+    }
+}
+
+impl ImageLimits {
+    fn to_image_crate_limits(self) -> image::Limits {
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(self.max_width);
+        limits.max_image_height = Some(self.max_height);
+        limits.max_alloc = Some(self.max_decode_alloc_bytes);
+        limits
+    }
+}
+
 /// The result of an ASCII conversion — a grid of characters, optional
 /// per-cell colour, and ready-made formatters.
 ///
 /// # Output formats
 ///
-/// * [`to_plain_text`](Self::to_plain_text) — newline-delimited UTF-8, always available.
-/// * [`to_ansi`](Self::to_ansi) — terminal-coloured output (requires the `cli` feature).
+/// * [`to_plain_text`](Self::to_plain_text) — newline-delimited UTF-8.
+/// * [`to_ansi`](Self::to_ansi) — 24-bit truecolor terminal output.
+/// * [`to_html_fragment`](Self::to_html_fragment) — inline HTML fragment suitable for embedding inside `<pre>`.
 /// * [`to_html`](Self::to_html) — self-contained styled HTML document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AsciiResult {
@@ -30,16 +81,35 @@ pub struct AsciiResult {
 }
 
 impl AsciiResult {
+    fn checked_cell_count(&self) -> usize {
+        self.width
+            .checked_mul(self.height)
+            .map_or(0, |cells| cells.min(self.chars.len()))
+    }
+
+    fn bounded_capacity(cells: usize, bytes_per_cell: usize, extra: usize) -> usize {
+        cells
+            .saturating_mul(bytes_per_cell)
+            .saturating_add(extra)
+            .min(MAX_PREALLOC_BYTES)
+    }
+
     /// Render the ASCII grid as plain UTF-8 text with newlines.
     ///
     /// Ignores colour information — use [`to_ansi`](Self::to_ansi) or
     /// [`to_html`](Self::to_html) for colour output.
     pub fn to_plain_text(&self) -> String {
-        let mut result = String::with_capacity(self.width * self.height + self.height);
+        let total = self.checked_cell_count();
+        if self.width == 0 || total == 0 {
+            return String::new();
+        }
+        let rows = total / self.width;
+        let mut result = String::with_capacity(Self::bounded_capacity(total, 1, rows));
 
-        for y in 0..self.height {
-            for x in 0..self.width {
-                result.push(self.chars[y * self.width + x]);
+        for y in 0..rows {
+            let row_start = y * self.width;
+            for &ch in &self.chars[row_start..row_start + self.width] {
+                result.push(ch);
             }
             result.push('\n');
         }
@@ -49,11 +119,10 @@ impl AsciiResult {
 
     /// Render as ANSI-coloured terminal text.
     ///
-    /// Requires the `cli` feature. Always emits 24-bit truecolor ANSI escape
-    /// sequences when `self.colored` is `true`, regardless of whether stdout
-    /// is a terminal or `NO_COLOR` is set. If the conversion was not
-    /// configured with `colored = true`, this falls back to plain text.
-    #[cfg(feature = "cli")]
+    /// Always emits 24-bit truecolor ANSI escape sequences when `self.colored`
+    /// is `true`, regardless of whether stdout is a terminal or `NO_COLOR` is
+    /// set. If the conversion was not configured with `colored = true`, this
+    /// falls back to plain text.
     pub fn to_ansi(&self) -> String {
         use std::fmt::Write;
 
@@ -61,12 +130,19 @@ impl AsciiResult {
             return self.to_plain_text();
         }
 
-        // ~24 bytes per cell for "\x1b[38;2;255;255;255m" + char + "\x1b[0m"
-        let mut result = String::with_capacity(self.width * self.height * 24 + self.height);
+        let total = self.checked_cell_count().min(self.colors.len());
+        if self.width == 0 || total == 0 {
+            return String::new();
+        }
+        let rows = total / self.width;
 
-        for y in 0..self.height {
+        // ~24 bytes per cell for "\x1b[38;2;255;255;255m" + char + "\x1b[0m"
+        let mut result = String::with_capacity(Self::bounded_capacity(total, 24, rows));
+
+        for y in 0..rows {
+            let row_start = y * self.width;
             for x in 0..self.width {
-                let i = y * self.width + x;
+                let i = row_start + x;
                 let c = self.chars[i];
                 let color = self.colors[i];
                 let _ = write!(
@@ -81,14 +157,67 @@ impl AsciiResult {
         result
     }
 
+    /// Render the ASCII grid as an HTML fragment suitable for embedding
+    /// inside a `<pre>` element.
+    ///
+    /// When `colored` is `true`, each character is wrapped in a `<span>` with
+    /// an inline `color:rgb(…)` style and rows end with `<br>`. When `colored`
+    /// is `false`, rows are newline-delimited HTML-escaped text.
+    pub fn to_html_fragment(&self) -> String {
+        use std::fmt::Write;
+
+        if self.colored {
+            let total = self.checked_cell_count().min(self.colors.len());
+            if self.width == 0 || total == 0 {
+                return String::new();
+            }
+            let rows = total / self.width;
+            let mut out =
+                String::with_capacity(Self::bounded_capacity(total, 48, rows.saturating_mul(4)));
+
+            for y in 0..rows {
+                let row_start = y * self.width;
+                for x in 0..self.width {
+                    let i = row_start + x;
+                    let c = self.chars[i];
+                    let color = self.colors[i];
+                    let _ = write!(
+                        out,
+                        "<span style=\"color:rgb({},{},{})\">",
+                        color[0], color[1], color[2]
+                    );
+                    push_html_escaped(&mut out, c);
+                    out.push_str("</span>");
+                }
+                out.push_str("<br>");
+            }
+            out
+        } else {
+            let total = self.checked_cell_count();
+            if self.width == 0 || total == 0 {
+                return String::new();
+            }
+            let rows = total / self.width;
+            let mut out = String::with_capacity(Self::bounded_capacity(total, 1, rows));
+
+            for y in 0..rows {
+                let row_start = y * self.width;
+                for &ch in &self.chars[row_start..row_start + self.width] {
+                    push_html_escaped(&mut out, ch);
+                }
+                out.push('\n');
+            }
+            out
+        }
+    }
+
     /// Render as a self-contained HTML document.
     ///
     /// Produces a complete `<html>` page with dark-background styling. When
     /// `colored` is `true`, each character is wrapped in a `<span>` with an
     /// inline `color:rgb(…)` style.
     pub fn to_html(&self) -> String {
-        let mut result = String::from(
-            r#"<!DOCTYPE html>
+        const HEADER: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -118,42 +247,28 @@ impl AsciiResult {
     </style>
 </head>
 <body>
-    <pre>"#,
-        );
-
-        if self.colored {
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    let i = y * self.width + x;
-                    let c = self.chars[i];
-                    let color = self.colors[i];
-                    let char_str = c.to_string();
-                    let escaped = html_escape::encode_text(&char_str);
-                    result.push_str(&format!(
-                        r#"<span style="color:rgb({},{},{})">{}</span>"#,
-                        color[0], color[1], color[2], escaped
-                    ));
-                }
-                result.push_str("<br>");
-            }
-        } else {
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    let c = self.chars[y * self.width + x];
-                    let char_str = c.to_string();
-                    result.push_str(&html_escape::encode_text(&char_str));
-                }
-                result.push_str("<br>");
-            }
-        }
-
-        result.push_str(
-            r#"</pre>
+    <pre>"#;
+        const FOOTER: &str = r#"</pre>
 </body>
-</html>"#,
-        );
+</html>"#;
 
+        let fragment = self.to_html_fragment();
+        let mut result = String::with_capacity(HEADER.len() + fragment.len() + FOOTER.len());
+        result.push_str(HEADER);
+        result.push_str(&fragment);
+        result.push_str(FOOTER);
         result
+    }
+}
+
+fn push_html_escaped(out: &mut String, c: char) {
+    match c {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&#39;"),
+        _ => out.push(c),
     }
 }
 
@@ -169,7 +284,7 @@ fn adjust_pixel(value: f32, contrast: f32, brightness: f32) -> f32 {
     adjusted.clamp(0.0, 255.0)
 }
 
-/// Convert an image to an ASCII art grid.
+/// Convert an image to an ASCII art grid using [`ImageLimits::default`].
 ///
 /// Resizes the image according to `config.resolution`, optionally adjusts
 /// contrast and brightness, applies the chosen dithering, and maps each
@@ -177,9 +292,18 @@ fn adjust_pixel(value: f32, contrast: f32, brightness: f32) -> f32 {
 ///
 /// # Errors
 ///
-/// Returns [`ArtsciiImgError::Core`] if the config fails validation or the
-/// scaled dimensions become zero.
+/// Returns [`ArtsciiImgError::Core`] if the config fails validation, the
+/// scaled dimensions become zero, or the output exceeds [`ImageLimits::max_output_cells`].
 pub fn convert_image(img: &DynamicImage, config: &ConvertConfig) -> Result<AsciiResult> {
+    convert_image_with_limits(img, config, &ImageLimits::default())
+}
+
+/// Convert an image to an ASCII art grid while enforcing explicit [`ImageLimits`].
+pub fn convert_image_with_limits(
+    img: &DynamicImage,
+    config: &ConvertConfig,
+    limits: &ImageLimits,
+) -> Result<AsciiResult> {
     config.validate()?;
 
     let (orig_width, orig_height) = img.dimensions();
@@ -187,25 +311,43 @@ pub fn convert_image(img: &DynamicImage, config: &ConvertConfig) -> Result<Ascii
     let new_height = ((orig_height as f32) * config.resolution * 0.5).floor() as usize;
 
     if new_width < 1 || new_height < 1 {
-        return Err(ArtsciiImgError::from(
-            artscii_core::ArtsciiError::ImageTooSmall,
-        ));
+        return Err(ArtsciiImgError::from(ArtsciiError::ImageTooSmall));
     }
 
-    let resized = img.resize_exact(
-        new_width as u32,
-        new_height as u32,
-        image::imageops::FilterType::Lanczos3,
-    );
+    let total_cells = new_width.checked_mul(new_height).ok_or_else(|| {
+        ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(format!(
+            "output grid {new_width}x{new_height} overflows usize"
+        )))
+    })?;
+    if total_cells > limits.max_output_cells {
+        return Err(ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(
+            format!(
+                "output grid {new_width}x{new_height} ({total_cells} cells) exceeds limit of {}",
+                limits.max_output_cells
+            ),
+        )));
+    }
 
+    let target_w = u32::try_from(new_width).map_err(|_| {
+        ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(format!(
+            "output width {new_width} exceeds u32::MAX"
+        )))
+    })?;
+    let target_h = u32::try_from(new_height).map_err(|_| {
+        ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(format!(
+            "output height {new_height} exceeds u32::MAX"
+        )))
+    })?;
+
+    let resized = img.resize_exact(target_w, target_h, image::imageops::FilterType::Lanczos3);
     let rgb_img = resized.to_rgb8();
 
-    let mut grayscale: Vec<f32> = Vec::with_capacity(new_width * new_height);
-    let mut colors: Vec<Rgb<u8>> = Vec::with_capacity(new_width * new_height);
+    let mut grayscale: Vec<f32> = Vec::with_capacity(total_cells);
+    let mut colors: Vec<Rgb<u8>> = Vec::with_capacity(total_cells);
 
-    for y in 0..new_height {
-        for x in 0..new_width {
-            let pixel = rgb_img.get_pixel(x as u32, y as u32);
+    for y in 0..target_h {
+        for x in 0..target_w {
+            let pixel = rgb_img.get_pixel(x, y);
             let r = adjust_pixel(pixel[0] as f32, config.contrast, config.brightness) as u8;
             let g = adjust_pixel(pixel[1] as f32, config.contrast, config.brightness) as u8;
             let b = adjust_pixel(pixel[2] as f32, config.contrast, config.brightness) as u8;
@@ -245,13 +387,69 @@ pub fn convert_image(img: &DynamicImage, config: &ConvertConfig) -> Result<Ascii
     })
 }
 
-/// Load an image from a file path.
-///
-/// This is a thin convenience wrapper around [`image::open`] that returns
-/// an [`ArtsciiImgError::ImageLoad`] on failure.
-pub fn load_image(path: &std::path::Path) -> Result<DynamicImage> {
-    let img = image::open(path)?;
-    Ok(img)
+/// Load an image from a file path using [`ImageLimits::default`] and
+/// [`PathPolicy::AllowAll`].
+pub fn load_image(path: &Path) -> Result<DynamicImage> {
+    load_image_with_limits(path, &ImageLimits::default(), &PathPolicy::AllowAll)
+}
+
+/// Load an image from a file path while enforcing both a [`PathPolicy`] and
+/// [`ImageLimits`].
+pub fn load_image_with_limits(
+    path: &Path,
+    limits: &ImageLimits,
+    policy: &PathPolicy,
+) -> Result<DynamicImage> {
+    let resolved = policy.resolve_read(path)?;
+    let file = File::open(&resolved).map_err(ArtsciiError::from)?;
+    load_image_from_reader_with_limits(file, limits)
+}
+
+/// Read and decode an image from any [`Read`] stream while capping both
+/// compressed input bytes (`Read::take`) and decoded dimensions/allocations.
+pub fn load_image_from_reader_with_limits<R: Read>(
+    reader: R,
+    limits: &ImageLimits,
+) -> Result<DynamicImage> {
+    let max_bytes = limits.max_file_bytes;
+    let cap = usize::try_from(max_bytes)
+        .unwrap_or(MAX_PREALLOC_BYTES)
+        .min(MAX_PREALLOC_BYTES);
+    let mut bytes = Vec::with_capacity(cap.min(64 * 1024));
+    reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(ArtsciiError::from)?;
+
+    if (bytes.len() as u64) > max_bytes {
+        return Err(ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(
+            format!("image input exceeds maximum size of {max_bytes} bytes"),
+        )));
+    }
+
+    load_image_from_bytes_with_limits(&bytes, limits)
+}
+
+/// Decode an in-memory image buffer while enforcing [`ImageLimits`].
+pub fn load_image_from_bytes_with_limits(
+    bytes: &[u8],
+    limits: &ImageLimits,
+) -> Result<DynamicImage> {
+    if (bytes.len() as u64) > limits.max_file_bytes {
+        return Err(ArtsciiImgError::from(ArtsciiError::ResourceLimitExceeded(
+            format!(
+                "image buffer ({} bytes) exceeds maximum size of {} bytes",
+                bytes.len(),
+                limits.max_file_bytes
+            ),
+        )));
+    }
+
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(ArtsciiError::from)?;
+    reader.limits(limits.to_image_crate_limits());
+    Ok(reader.decode()?)
 }
 
 #[cfg(test)]
@@ -283,7 +481,6 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
-    #[cfg(feature = "cli")]
     #[test]
     fn test_to_ansi_emits_truecolor_escapes() {
         let result = AsciiResult {
@@ -300,7 +497,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "cli")]
     #[test]
     fn test_to_ansi_plain_when_uncolored() {
         let result = AsciiResult {
@@ -314,5 +510,100 @@ mod tests {
         let ansi = result.to_ansi();
         assert_eq!(ansi, result.to_plain_text());
         assert!(!ansi.contains('\x1b'));
+    }
+
+    #[test]
+    fn test_to_html_fragment_plain_and_escaped() {
+        let result = AsciiResult {
+            width: 2,
+            height: 2,
+            chars: vec!['<', ':', '8', '@'],
+            colors: vec![
+                Rgb([255, 0, 0]),
+                Rgb([0, 255, 0]),
+                Rgb([0, 0, 255]),
+                Rgb([1, 2, 3]),
+            ],
+            colored: false,
+        };
+
+        assert_eq!(result.to_html_fragment(), "&lt;:\n8@\n");
+    }
+
+    #[test]
+    fn test_to_html_fragment_colored_wraps_spans() {
+        let result = AsciiResult {
+            width: 2,
+            height: 1,
+            chars: vec!['.', '@'],
+            colors: vec![Rgb([255, 0, 0]), Rgb([0, 255, 0])],
+            colored: true,
+        };
+
+        let html = result.to_html_fragment();
+        assert_eq!(
+            html,
+            "<span style=\"color:rgb(255,0,0)\">.</span><span style=\"color:rgb(0,255,0)\">@</span><br>"
+        );
+        assert!(result.to_html().contains(&html));
+    }
+
+    #[test]
+    fn formatters_never_panic_on_inconsistent_ascii_result() {
+        let malformed = AsciiResult {
+            width: usize::MAX,
+            height: 2,
+            chars: vec!['#'],
+            colors: Vec::new(),
+            colored: true,
+        };
+        assert_eq!(malformed.to_plain_text(), "");
+        assert_eq!(malformed.to_ansi(), "");
+        assert_eq!(malformed.to_html_fragment(), "");
+    }
+
+    #[test]
+    fn load_image_from_bytes_rejects_oversized_input() {
+        let limits = ImageLimits {
+            max_file_bytes: 16,
+            ..ImageLimits::default()
+        };
+        let err = load_image_from_bytes_with_limits(&[0u8; 32], &limits).unwrap_err();
+        assert!(matches!(
+            err,
+            ArtsciiImgError::Core(ArtsciiError::ResourceLimitExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn convert_image_enforces_output_cell_limit() {
+        let img = DynamicImage::new_rgb8(100, 100);
+        let config = ConvertConfig {
+            resolution: 1.0,
+            ..ConvertConfig::default()
+        };
+        let limits = ImageLimits {
+            max_output_cells: 100,
+            ..ImageLimits::default()
+        };
+        let err = convert_image_with_limits(&img, &config, &limits).unwrap_err();
+        assert!(matches!(
+            err,
+            ArtsciiImgError::Core(ArtsciiError::ResourceLimitExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn load_image_with_disabled_policy_is_rejected() {
+        let err = load_image_with_limits(
+            Path::new("image.jpg"),
+            &ImageLimits::default(),
+            &PathPolicy::Disabled,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ArtsciiImgError::Core(ArtsciiError::PathDenied(_))
+        ));
     }
 }

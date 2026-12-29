@@ -9,7 +9,7 @@
 [![macOS](https://img.shields.io/badge/platform-macOS-teal?style=flat-square&logo=apple&logoColor=white)](#installation)
 [![Windows](https://img.shields.io/badge/platform-Windows-teal?style=flat-square)](#installation)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/4ster-light/artscii/ci.yml?label=CI&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/4ster-light/artscii/actions/workflows/ci.yml)
+[![Checks](https://img.shields.io/github/actions/workflow/status/4ster-light/artscii/checks.yml?label=Checks&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/4ster-light/artscii/actions/workflows/checks.yml)
 [![COPR build](https://img.shields.io/copr/build/4ster-light/artscii/artscii?label=COPR&style=flat-square&logo=fedora&logoColor=white)](https://copr.fedorainfracloud.org/coprs/4ster-light/artscii/builds/)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-dea584?logo=rust&logoColor=white&style=flat-square)](https://www.rust-lang.org)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-Wasm-654FF0?logo=webassembly&logoColor=white&style=flat-square)](crates/artscii-web)
@@ -216,7 +216,7 @@ home.packages = [ inputs.artscii.packages.${pkgs.system}.artscii ];
 A full-featured image (video, GIF/MP4 export, audio) is published to the GitHub
 Container Registry on every release. It is tagged `:latest` for stable
 releases, `:X.Y.Z` for a specific stable release and `:X.Y.Z-rc.N` for release
-candidates; until the first stable image exists, use `:2.1.0-rc.1`.
+candidates.
 
 ```bash
 podman run --rm -v "$PWD:/work:z" -w /work \
@@ -298,7 +298,7 @@ Download the asset for your platform from the
 | Windows x86_64   | `artscii-windows-x86_64.exe`   |                                                   |
 
 Each asset ships with a matching `.sha256` checksum, plus an aggregated
-`SHA256SUMS` file. After downloading:
+`SHA256SUMS.txt` file. After downloading:
 
 ```bash
 # Linux (static, no runtime dependencies)
@@ -450,18 +450,19 @@ nix build .#artscii-web
 # Dev shell with the pinned Rust toolchain, trunk, ...
 nix develop
 
-# fmt + clippy + tests + docs + web checks
+# fmt + clippy + tests + docs + web checks + nix lints
 nix flake check
 
-# Nix file formatting
-nix fmt -- --ci
+# Format Nix files in-place
+nix fmt
 ```
 
 The Rust toolchain is pinned in `rust-toolchain.toml` and shared by the dev
-shell, the Nix builds, and CI. CI (`.github/workflows/ci.yml`) runs the same
-`nix flake check` plus `nix fmt -- --ci` on every pull request, so the checks
-above are exactly what has to pass. If you are already inside `nix develop`, the
-usual `cargo` commands work as-is.
+shell, the Nix builds, and CI. CI (`.github/workflows/checks.yml`) runs
+`nix flake check` (including Nix formatting, `statix`, and `deadnix`), MSRV
+(`1.88`), cross-platform tests, and repo linters on every pull request. If you
+are already inside `nix develop`, `just check` or the usual `cargo` commands
+work as-is.
 
 Without Nix, install the dependencies listed above, then:
 
@@ -475,6 +476,6 @@ cargo build --release
 
 ## Sponsor
 
-Consider sponsoring if you like this proyect:
+Consider sponsoring if you like this project:
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white&style=flat-square)](https://github.com/sponsors/4ster-light)

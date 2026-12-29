@@ -1,0 +1,49 @@
+# Supply-chain policy enforced by `cargo deny check` (local `just deny` and CI `security.yml`).
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+ignore = [
+    # Transitive compile-time proc-macro dependency of `leptos` 0.8 and `rav1e` 0.8
+    # (via `image` default features); no upstream release removes it yet.
+    { id = "RUSTSEC-2024-0436", reason = "transitive compile-time macro via leptos 0.8 and image/rav1e; no vulnerability" },
+    # Transitive dependency of `bitstream-io` -> `rav1e` -> `ravif` -> `image` 0.25;
+    # all 0.4 versions yanked upstream with no semver-compatible replacement yet.
+    { id = "RUSTSEC-2026-0105", reason = "transitive via image 0.25 -> ravif -> rav1e -> bitstream-io; no vulnerability" },
+]
+
+[licenses]
+version = 2
+# ArtSCII is GPL-3.0-or-later; all transitive crates must be GPLv3-compatible.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "NCSA",
+    "Unicode-3.0",
+    "WTFPL",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

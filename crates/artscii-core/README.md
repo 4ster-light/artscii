@@ -31,15 +31,6 @@ config.validate()?;
 The config is deliberately minimal and free of I/O concerns so it stays
 straightforward to construct from a CLI, a web form, or any other front-end.
 
-## Features
-
-| Flag  | Effect                                            |
-| ----- | ------------------------------------------------- |
-| `cli` | Derives `clap::ValueEnum` on `DitheringStrategy`. |
-
-`cli` is intended for crates that expose dithering as a CLI flag; library users
-should leave it disabled.
-
 ## License
 
 GPL-3.0-or-later

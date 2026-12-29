@@ -7,13 +7,13 @@ authors.workspace = true
 description = "Video conversion library for ArtSCII"
 license.workspace = true
 repository.workspace = true
+publish.workspace = true
 keywords = ["ascii", "art", "video", "library"]
 categories = ["multimedia::video"]
 
 [dependencies]
-artscii-core = { path = "../artscii-core" }
-artscii-img = { path = "../artscii-img" }
-anyhow = "1.0.100"
+artscii-core.workspace = true
+artscii-img.workspace = true
 cpal = { version = "0.18.2", optional = true }
 # Only the parts of ffmpeg we use: this keeps libavfilter/libavdevice (and with
 # them ALSA on Linux) out of the dependency graph.
@@ -25,8 +25,8 @@ ffmpeg-next = { version = "9.0.0", default-features = false, features = [
 ] }
 gif = "0.14.0"
 font8x8 = "0.3.1"
-image = "0.25.9"
-thiserror = "2.0.17"
+image.workspace = true
+thiserror.workspace = true
 
 [features]
 default = []
@@ -36,3 +36,6 @@ audio = ["dep:cpal"]
 # Link against a static ffmpeg (see `PKG_CONFIG_ALL_STATIC` / `ffmpeg-next/static`).
 # Only the portable musl builds use this; native packages take the shared one.
 static-ffmpeg = ["ffmpeg-next/static"]
+
+[lints]
+workspace = true

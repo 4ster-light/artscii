@@ -1,4 +1,4 @@
-name: CI
+name: Checks
 
 # PRs and merge queue entries are the gate. Direct pushes to main do not
 # re-run CI, so a validated PR does not duplicate the full check.
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 # Superseded runs on the same PR are cancelled; merge queue entries keep
-# their result, they are the pre-merge record.
+# their result as the pre-merge record.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 jobs:
-  flake-check:
-    name: nix flake check
+  nix-check:
+    name: nix-check
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -29,17 +29,11 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-            # Keep the crane build inputs around so the store cache is useful
-            # across runs instead of being collected as garbage.
             keep-env-derivations = true
             keep-outputs = true
 
-      - name: Restore and save Nix store
-        uses: nix-community/cache-nix-action@v7
-        with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/*.nix', '**/flake.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
-          gc-max-store-size-linux: 6G
+      - name: Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@v15
 
       # Keep the packaging metadata in lockstep with the workspace version; the
       # COPR spec carries its own Version: because RPM needs it, and drift there
@@ -55,6 +49,7 @@ jobs:
             echo "::error::packaging/fedora/artscii.spec Version ($spec) does not match [workspace.package] version ($version)"
             exit 1
           fi
+
       # Trunk's wasm-bindgen-cli is derived from the exact wasm-bindgen pin
       # in the web manifest (nix/crane.nix), so that pin must stay an exact
       # =X.Y.Z requirement and no hand-synced nixpkgs attribute may return.
@@ -74,16 +69,77 @@ jobs:
           fi
           echo "wasm-bindgen=$pin tooling=$want"
 
-      # `nix flake check` does not cover Nix formatting, so run the flake's own
-      # formatter in check mode. This is deliberately not a flake check: a local
-      # `nix flake check` should not spawn a treefmt fan-out on a laptop.
-      - name: Check Nix formatting
-        run: nix fmt -- --ci
-
-      # One job, one command: `checks.{fmt,clippy,test,doc,web-clippy,web-build,artscii}`
-      # all run through the flake, so this is exactly what `nix flake check`
-      # does locally with the pinned toolchain and system dependencies.
-      # `--keep-going` reports every failing check in a single run instead of
-      # stopping at the first one.
+      # Runs all offline-safe checks through the flake: fmt, clippy, test, doc,
+      # cli-no-audio, cli-image-only, artscii, web-clippy, web-test, web-build,
+      # and nix-lint (nixfmt, statix, deadnix).
       - name: nix flake check
-        run: nix flake check --keep-going --no-update-lock-file --print-build-logs
+        run: nix flake check --keep-going --no-update-lock-file -L
+
+  msrv:
+    name: MSRV (1.88)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@1.88
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.88
+
+      # Verify declared rust-version on pure-Rust crates, image-only CLI, and WASM web app.
+      # (artscii-video requires FFmpeg 8/9 headers unavailable in Ubuntu 24.04 apt.)
+      - name: Check MSRV compatibility
+        run: |
+          set -euo pipefail
+          cargo check --locked -p artscii-core -p artscii-img --all-targets
+          cargo check --locked -p artscii-cli --no-default-features --all-targets
+          cargo check --locked -p artscii-web --target wasm32-unknown-unknown --all-targets
+
+  cross-platform:
+    name: Cross-platform (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cross-${{ matrix.os }}
+
+      - name: Run pure-Rust and CLI unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p artscii-core -p artscii-img --lib
+          cargo test --locked -p artscii-cli --no-default-features
+
+  lint-repo:
+    name: Lint workflows and Markdown
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint GitHub Actions workflows
+        run: |
+          set -euo pipefail
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint
+
+      - name: Lint Markdown files
+        uses: DavidAnson/markdownlint-cli2-action@v25
+        with:
+          globs: |
+            **/*.md
+            #target
+            #crates/artscii-web/dist
