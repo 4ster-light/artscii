@@ -130,13 +130,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install actionlint
-        uses: taiki-e/install-action@v2
-        with:
-          tool: actionlint
-
       - name: Lint GitHub Actions workflows
-        run: actionlint
+        run: |
+          set -euo pipefail
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint
 
       - name: Lint Markdown files
         uses: DavidAnson/markdownlint-cli2-action@v25
