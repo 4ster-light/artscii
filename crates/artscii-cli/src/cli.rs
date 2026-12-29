@@ -180,3 +180,47 @@ impl Cli {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_cli(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).unwrap()
+    }
+
+    #[test]
+    fn dithering_arg_converts_to_core_strategy() {
+        assert_eq!(
+            DitheringStrategy::from(DitheringArg::None),
+            DitheringStrategy::None
+        );
+        assert_eq!(
+            DitheringStrategy::from(DitheringArg::FloydSteinberg),
+            DitheringStrategy::FloydSteinberg
+        );
+        assert_eq!(
+            DitheringStrategy::from(DitheringArg::Atkinson),
+            DitheringStrategy::Atkinson
+        );
+        assert_eq!(
+            DitheringStrategy::from(DitheringArg::Riemersma),
+            DitheringStrategy::Riemersma
+        );
+    }
+
+    #[test]
+    fn format_inferred_from_output_extension_and_overridden_by_flag() {
+        let html = parse_cli(&["artscii", "photo.png", "-o", "out.HTML"]);
+        assert_eq!(html.determine_format(), OutputFormat::Html);
+
+        let txt = parse_cli(&["artscii", "photo.png", "-o", "out.txt"]);
+        assert_eq!(txt.determine_format(), OutputFormat::Text);
+
+        let overridden = parse_cli(&["artscii", "photo.png", "-o", "out.html", "-f", "text"]);
+        assert_eq!(overridden.determine_format(), OutputFormat::Text);
+
+        let default = parse_cli(&["artscii", "photo.png"]);
+        assert_eq!(default.determine_format(), OutputFormat::Terminal);
+    }
+}

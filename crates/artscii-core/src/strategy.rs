@@ -25,12 +25,27 @@ impl DitheringStrategy {
     /// * `grayscale` — slice of `f32` luminance values (0.0–255.0), mutated in place.
     /// * `width` / `height` — dimensions of the image.
     /// * `levels` — number of output levels (typically the character ramp length).
+    ///
+    /// This method is total and never panics: if `levels < 2`, either dimension
+    /// is `0`, `width * height` overflows `usize`, or `grayscale.len()` is
+    /// smaller than `width * height`, it returns without mutating the buffer.
     pub fn apply(&self, grayscale: &mut [f32], width: usize, height: usize, levels: usize) {
+        if levels < 2 || width == 0 || height == 0 {
+            return;
+        }
+        let Some(total_pixels) = width.checked_mul(height) else {
+            return;
+        };
+        if grayscale.len() < total_pixels {
+            return;
+        }
+        let pixels = &mut grayscale[..total_pixels];
+
         match self {
             DitheringStrategy::None => {}
-            DitheringStrategy::FloydSteinberg => floyd_steinberg(grayscale, width, height, levels),
-            DitheringStrategy::Atkinson => atkinson(grayscale, width, height, levels),
-            DitheringStrategy::Riemersma => riemersma(grayscale, width, height, levels),
+            DitheringStrategy::FloydSteinberg => floyd_steinberg(pixels, width, height, levels),
+            DitheringStrategy::Atkinson => atkinson(pixels, width, height, levels),
+            DitheringStrategy::Riemersma => riemersma(pixels, width, height, levels),
         }
     }
 }
@@ -110,11 +125,11 @@ fn atkinson(image: &mut [f32], width: usize, height: usize, levels: usize) {
 
 fn riemersma(image: &mut [f32], width: usize, height: usize, levels: usize) {
     let scale = 255.0 / (levels - 1) as f32;
-    let total_pixels = width * height;
+    let total_pixels = image.len();
     let mut visited = vec![false; total_pixels];
     let mut error = 0.0f32;
 
-    let directions: [(i32, i32); 8] = [
+    let directions: [(isize, isize); 8] = [
         (0, 1),
         (1, 0),
         (0, -1),
@@ -125,12 +140,12 @@ fn riemersma(image: &mut [f32], width: usize, height: usize, levels: usize) {
         (-1, 1),
     ];
 
-    let mut row: i32 = 0;
-    let mut col: i32 = 0;
+    let mut row: usize = 0;
+    let mut col: usize = 0;
     visited[0] = true;
 
     for _ in 0..total_pixels {
-        let idx = (row as usize) * width + (col as usize);
+        let idx = row * width + col;
         let old_pixel = image[idx] + error;
         let new_pixel = (old_pixel / scale).round() * scale;
 
@@ -138,11 +153,15 @@ fn riemersma(image: &mut [f32], width: usize, height: usize, levels: usize) {
         image[idx] = new_pixel;
 
         for &(dr, dc) in &directions {
-            let new_row = row + dr;
-            let new_col = col + dc;
+            let Some(new_row) = row.checked_add_signed(dr) else {
+                continue;
+            };
+            let Some(new_col) = col.checked_add_signed(dc) else {
+                continue;
+            };
 
-            if new_row >= 0 && new_row < height as i32 && new_col >= 0 && new_col < width as i32 {
-                let new_idx = (new_row as usize) * width + (new_col as usize);
+            if new_row < height && new_col < width {
+                let new_idx = new_row * width + new_col;
                 if !visited[new_idx] {
                     row = new_row;
                     col = new_col;
@@ -165,21 +184,46 @@ mod tests {
     #[test]
     fn test_floyd_steinberg_clamps_values() {
         let mut data = vec![0.0, 128.0, 255.0, 64.0];
-        floyd_steinberg(&mut data, 2, 2, 2);
+        DitheringStrategy::FloydSteinberg.apply(&mut data, 2, 2, 2);
         assert!(data.iter().all(|&x| (0.0..=255.0).contains(&x)));
     }
 
     #[test]
     fn test_atkinson_clamps_values() {
         let mut data = vec![0.0, 128.0, 255.0, 64.0];
-        atkinson(&mut data, 2, 2, 2);
+        DitheringStrategy::Atkinson.apply(&mut data, 2, 2, 2);
         assert!(data.iter().all(|&x| (0.0..=255.0).contains(&x)));
     }
 
     #[test]
     fn test_riemersma_clamps_values() {
         let mut data = vec![0.0, 128.0, 255.0, 64.0];
-        riemersma(&mut data, 2, 2, 2);
+        DitheringStrategy::Riemersma.apply(&mut data, 2, 2, 2);
         assert!(data.iter().all(|&x| (0.0..=255.0).contains(&x)));
+    }
+
+    #[test]
+    fn apply_handles_invalid_dimensions_and_levels_without_panicking() {
+        for strategy in [
+            DitheringStrategy::None,
+            DitheringStrategy::FloydSteinberg,
+            DitheringStrategy::Atkinson,
+            DitheringStrategy::Riemersma,
+        ] {
+            let mut empty: Vec<f32> = Vec::new();
+            strategy.apply(&mut empty, 0, 0, 16);
+            strategy.apply(&mut empty, 4, 0, 16);
+
+            let mut buf = vec![10.0, 20.0, 30.0];
+            let original = buf.clone();
+            // levels < 2 must be a safe no-op
+            strategy.apply(&mut buf, 1, 3, 0);
+            strategy.apply(&mut buf, 1, 3, 1);
+            // mismatched slice length must be a safe no-op
+            strategy.apply(&mut buf, 4, 4, 16);
+            // overflowing dimensions must be a safe no-op
+            strategy.apply(&mut buf, usize::MAX, 2, 16);
+            assert_eq!(buf, original);
+        }
     }
 }

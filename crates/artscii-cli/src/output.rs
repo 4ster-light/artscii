@@ -1,17 +1,19 @@
-use std::fs;
+//! Output writers and terminal status helpers for the CLI.
+
 use std::io::{self, Write};
 use std::path::Path;
 
+use anyhow::Result;
+use artscii_core::fs::write_file_atomic;
 use artscii_img::AsciiResult;
 
 use crate::cli::OutputFormat;
-use anyhow::Result;
 
 /// Write the ASCII result in the requested format to stdout or a file.
 ///
 /// * [`OutputFormat::Terminal`] — prints to stdout (ANSI-coloured if `result.colored`).
-/// * [`OutputFormat::Text`] — writes UTF-8 to a file or stdout.
-/// * [`OutputFormat::Html`] — writes a full HTML document to a file or stdout.
+/// * [`OutputFormat::Text`] — atomically writes UTF-8 to a file or prints to stdout.
+/// * [`OutputFormat::Html`] — atomically writes a full HTML document to a file or prints to stdout.
 pub fn write_output(
     result: &AsciiResult,
     format: OutputFormat,
@@ -25,7 +27,7 @@ pub fn write_output(
             } else {
                 result.to_plain_text()
             };
-            print!("{}", output);
+            print!("{output}");
             io::stdout().flush()?;
         }
         OutputFormat::Text => {
@@ -35,24 +37,24 @@ pub fn write_output(
                 result.to_plain_text()
             };
             if let Some(path) = output_path {
-                fs::write(path, &output)?;
+                write_file_atomic(path, output.as_bytes())?;
                 if !quiet {
                     eprintln!("✓ Saved ASCII art to: {}", path.display());
                 }
             } else {
-                print!("{}", output);
+                print!("{output}");
                 io::stdout().flush()?;
             }
         }
         OutputFormat::Html => {
             let output = result.to_html();
             if let Some(path) = output_path {
-                fs::write(path, &output)?;
+                write_file_atomic(path, output.as_bytes())?;
                 if !quiet {
                     eprintln!("✓ Saved HTML to: {}", path.display());
                 }
             } else {
-                print!("{}", output);
+                print!("{output}");
                 io::stdout().flush()?;
             }
         }
@@ -90,7 +92,7 @@ pub fn print_info(width: usize, height: usize, colored: bool) {
         if colored {
             "(colored)".cyan().to_string()
         } else {
-            "".to_string()
+            String::new()
         }
     );
     eprintln!();

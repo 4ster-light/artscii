@@ -49,22 +49,44 @@ impl Default for ConvertConfig {
 }
 
 impl ConvertConfig {
-    /// Checks that all numeric fields are within their valid ranges.
+    /// Checks that all numeric fields are finite and within their valid ranges.
     ///
     /// Returns [`InvalidResolution`](crate::ArtsciiError::InvalidResolution),
     /// [`InvalidContrast`](crate::ArtsciiError::InvalidContrast),
     /// or [`InvalidBrightness`](crate::ArtsciiError::InvalidBrightness) if
-    /// any value is out of bounds.
+    /// any value is non-finite or out of bounds.
     pub fn validate(&self) -> crate::Result<()> {
-        if !(0.01..=1.0).contains(&self.resolution) {
+        if !self.resolution.is_finite() || !(0.01..=1.0).contains(&self.resolution) {
             return Err(crate::ArtsciiError::InvalidResolution(self.resolution));
         }
-        if !(0.1..=3.0).contains(&self.contrast) {
+        if !self.contrast.is_finite() || !(0.1..=3.0).contains(&self.contrast) {
             return Err(crate::ArtsciiError::InvalidContrast(self.contrast));
         }
-        if !(0.1..=3.0).contains(&self.brightness) {
+        if !self.brightness.is_finite() || !(0.1..=3.0).contains(&self.brightness) {
             return Err(crate::ArtsciiError::InvalidBrightness(self.brightness));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_parameters() {
+        let mut cfg = ConvertConfig {
+            resolution: f32::NAN,
+            ..ConvertConfig::default()
+        };
+        assert!(cfg.validate().is_err());
+
+        cfg.resolution = 0.5;
+        cfg.contrast = f32::INFINITY;
+        assert!(cfg.validate().is_err());
+
+        cfg.contrast = 1.0;
+        cfg.brightness = f32::NEG_INFINITY;
+        assert!(cfg.validate().is_err());
     }
 }

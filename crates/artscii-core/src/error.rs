@@ -1,5 +1,7 @@
 //! Shared error types for the ArtSCII workspace.
 
+use std::path::PathBuf;
+
 use thiserror::Error;
 
 /// Errors that can occur during ArtSCII operations.
@@ -29,6 +31,14 @@ pub enum ArtsciiError {
     /// (width or height became 0). Increase the resolution.
     #[error("Image dimensions too small after scaling")]
     ImageTooSmall,
+
+    /// A filesystem path was rejected by the active [`crate::PathPolicy`].
+    #[error("Filesystem path denied by policy: {}", .0.display())]
+    PathDenied(PathBuf),
+
+    /// An operation exceeded a configured resource bound (file size, pixel count, etc.).
+    #[error("Resource limit exceeded: {0}")]
+    ResourceLimitExceeded(String),
 }
 
 /// Convenience alias for results that use [`ArtsciiError`].
