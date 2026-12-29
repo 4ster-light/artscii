@@ -149,7 +149,7 @@ checksum = "7c02d123df017efcdfbd739ef81735b36c5ba83ec3c59c80a9d7ecc718f92e50"
 
 [[package]]
 name = "artscii-cli"
-version = "2.1.1"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "artscii-core",
@@ -161,14 +161,14 @@ dependencies = [
 
 [[package]]
 name = "artscii-core"
-version = "2.1.1"
+version = "3.0.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "artscii-img"
-version = "2.1.1"
+version = "3.0.0"
 dependencies = [
  "artscii-core",
  "image",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "artscii-video"
-version = "2.1.1"
+version = "3.0.0"
 dependencies = [
  "artscii-core",
  "artscii-img",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "artscii-web"
-version = "2.1.1"
+version = "3.0.0"
 dependencies = [
  "artscii-core",
  "artscii-img",

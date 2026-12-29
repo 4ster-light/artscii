@@ -50,7 +50,7 @@ body:
     id: version
     attributes:
       label: ArtSCII version & OS
-      placeholder: "e.g. artscii 2.1.1 on Fedora 45 x86_64"
+      placeholder: "e.g. artscii 3.0.0 on Fedora 45 x86_64"
     validations:
       required: true
   - type: textarea
