@@ -103,7 +103,9 @@ merge takes the title as the commit message.
 
 `main` is protected:
 
-- the `nix-check` status check must pass
+- the required checks (`nix-check`, `MSRV (1.88)`,
+  `Cross-platform (macos-latest)`, `Cross-platform (windows-latest)`, and
+  `Lint workflows and Markdown`) must pass
 - history must stay linear, so only squash merges are enabled and the head
   branch is deleted automatically
 - force pushes and deletions are blocked
