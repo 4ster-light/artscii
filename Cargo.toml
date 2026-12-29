@@ -22,6 +22,7 @@ rust-version = "1.88"
 authors = ["4ster-light"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/4ster-light/artscii"
+publish = false
 
 [workspace.dependencies]
 artscii-core = { path = "crates/artscii-core" }

@@ -7,7 +7,6 @@
   inputs,
   pkgs,
   lib,
-  ...
 }:
 let
   root = ../.;
@@ -37,11 +36,10 @@ let
   # The CLI crate builds a binary named `${binName}`, not the package name.
   binName = (builtins.head cargoToml.bin).name;
   # Every crate inherits these from `[workspace.package]`.
-  version = workspacePackage.version;
-  repository = workspacePackage.repository;
+  inherit (workspacePackage) version repository;
 
   cliMeta = {
-    description = cliPackage.description;
+    inherit (cliPackage) description;
     homepage = repository;
     license = lib.licenses.gpl3Plus;
     mainProgram = binName;
@@ -49,7 +47,7 @@ let
   };
 
   webMeta = {
-    description = webPackage.description;
+    inherit (webPackage) description;
     homepage = repository;
     license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.unix;
@@ -79,6 +77,18 @@ let
       path: type:
       ignoreNix path
       && ((craneLib.filterCargoSources path type) || lib.elem (toString path) webAssetPaths);
+  };
+
+  nixSource = lib.cleanSourceWith {
+    src = root;
+    filter =
+      path: type:
+      let
+        p = toString path;
+      in
+      p == toString (root + "/flake.nix")
+      || p == nixDir
+      || (lib.hasPrefix "${nixDir}/" p && (type == "directory" || lib.hasSuffix ".nix" p));
   };
 
   baseArgs = {
@@ -122,8 +132,7 @@ let
     commonArgs
     // {
       pname = binName;
-      inherit version;
-      inherit cargoArtifacts;
+      inherit version cargoArtifacts;
       cargoExtraArgs = "--locked -p ${cliPackage.name} --features video,audio";
       doCheck = false;
       meta = cliMeta;
@@ -138,6 +147,17 @@ let
       inherit version;
       cargoExtraArgs = "--locked -p artscii-web";
       doCheck = false;
+    }
+  );
+
+  # Host-target dependencies for running `artscii-web`'s pure-Rust unit tests.
+  webHostCargoArtifacts = craneLib.buildDepsOnly (
+    baseArgs
+    // {
+      src = webSource;
+      pname = "${webPackage.name}-host-deps";
+      inherit version;
+      cargoExtraArgs = "--locked -p artscii-web";
     }
   );
 
@@ -170,15 +190,19 @@ in
   inherit
     artscii
     artscii-web
+    baseArgs
     binName
     cargoArtifacts
     cliPackage
     commonArgs
     craneLib
+    nixSource
     version
     wasmBindgenCli
     wasmCommonArgs
     webCargoArtifacts
+    webHostCargoArtifacts
     webPackage
+    webSource
     ;
 }

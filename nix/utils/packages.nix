@@ -1,5 +1,4 @@
-{ ... }:
-{
+_: {
   perSystem =
     {
       pkgs,
@@ -18,9 +17,8 @@
     {
       packages = {
         default = artscii;
-        artscii = artscii;
+        inherit artscii artscii-web;
         artscii-cli = artscii;
-        artscii-web = artscii-web;
       };
 
       apps = {

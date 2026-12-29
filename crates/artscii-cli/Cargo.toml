@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Command-line interface for ArtSCII"
 license.workspace = true
 repository.workspace = true
+publish.workspace = true
 keywords = ["ascii", "art", "image", "cli", "terminal"]
 categories = ["command-line-utilities", "multimedia::images", "multimedia::video"]
 
