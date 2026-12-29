@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in ArtSCII
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please follow
+        [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: Clear and concise summary of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact CLI command, input format/resolution, or browser steps.
+      placeholder: |
+        1. Run `artscii image.jpg -c -d atkinson`
+        2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      description: What you expected to happen and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Installation method
+      options:
+        - Nix flake
+        - Fedora (COPR)
+        - Container (GHCR / Alpine)
+        - cargo-binstall / prebuilt binary
+        - install.sh / install.ps1
+        - Built from source (Cargo)
+        - Web app (WASM)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ArtSCII version & OS
+      placeholder: "e.g. artscii 2.1.1 on Fedora 45 x86_64"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: Run without `--quiet` and paste relevant terminal or console output.
+      render: text
