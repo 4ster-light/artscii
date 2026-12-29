@@ -1,3 +1,5 @@
+//! Image-to-ASCII conversion and output formatters.
+
 use image::{DynamicImage, GenericImageView, Rgb};
 
 use artscii_core::ConvertConfig;
@@ -12,8 +14,9 @@ const ASCII_CHARS_INVERTED: &str = "@80GCLft1i;:,. ";
 ///
 /// # Output formats
 ///
-/// * [`to_plain_text`](Self::to_plain_text) — newline-delimited UTF-8, always available.
-/// * [`to_ansi`](Self::to_ansi) — terminal-coloured output (requires the `cli` feature).
+/// * [`to_plain_text`](Self::to_plain_text) — newline-delimited UTF-8.
+/// * [`to_ansi`](Self::to_ansi) — 24-bit truecolor terminal output.
+/// * [`to_html_fragment`](Self::to_html_fragment) — inline HTML fragment suitable for embedding inside `<pre>`.
 /// * [`to_html`](Self::to_html) — self-contained styled HTML document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AsciiResult {
@@ -49,11 +52,10 @@ impl AsciiResult {
 
     /// Render as ANSI-coloured terminal text.
     ///
-    /// Requires the `cli` feature. Always emits 24-bit truecolor ANSI escape
-    /// sequences when `self.colored` is `true`, regardless of whether stdout
-    /// is a terminal or `NO_COLOR` is set. If the conversion was not
-    /// configured with `colored = true`, this falls back to plain text.
-    #[cfg(feature = "cli")]
+    /// Always emits 24-bit truecolor ANSI escape sequences when `self.colored`
+    /// is `true`, regardless of whether stdout is a terminal or `NO_COLOR` is
+    /// set. If the conversion was not configured with `colored = true`, this
+    /// falls back to plain text.
     pub fn to_ansi(&self) -> String {
         use std::fmt::Write;
 
@@ -81,14 +83,54 @@ impl AsciiResult {
         result
     }
 
+    /// Render the ASCII grid as an HTML fragment suitable for embedding
+    /// inside a `<pre>` element.
+    ///
+    /// When `colored` is `true`, each character is wrapped in a `<span>` with
+    /// an inline `color:rgb(…)` style and rows end with `<br>`. When `colored`
+    /// is `false`, rows are newline-delimited HTML-escaped text.
+    pub fn to_html_fragment(&self) -> String {
+        use std::fmt::Write;
+
+        let per_char = if self.colored { 48 } else { 1 };
+        let mut out =
+            String::with_capacity(self.chars.len().saturating_mul(per_char) + self.height);
+
+        if self.colored {
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    let i = y * self.width + x;
+                    let c = self.chars[i];
+                    let color = self.colors[i];
+                    let _ = write!(
+                        out,
+                        "<span style=\"color:rgb({},{},{})\">",
+                        color[0], color[1], color[2]
+                    );
+                    push_html_escaped(&mut out, c);
+                    out.push_str("</span>");
+                }
+                out.push_str("<br>");
+            }
+        } else {
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    push_html_escaped(&mut out, self.chars[y * self.width + x]);
+                }
+                out.push('\n');
+            }
+        }
+
+        out
+    }
+
     /// Render as a self-contained HTML document.
     ///
     /// Produces a complete `<html>` page with dark-background styling. When
     /// `colored` is `true`, each character is wrapped in a `<span>` with an
     /// inline `color:rgb(…)` style.
     pub fn to_html(&self) -> String {
-        let mut result = String::from(
-            r#"<!DOCTYPE html>
+        const HEADER: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -118,42 +160,28 @@ impl AsciiResult {
     </style>
 </head>
 <body>
-    <pre>"#,
-        );
-
-        if self.colored {
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    let i = y * self.width + x;
-                    let c = self.chars[i];
-                    let color = self.colors[i];
-                    let char_str = c.to_string();
-                    let escaped = html_escape::encode_text(&char_str);
-                    result.push_str(&format!(
-                        r#"<span style="color:rgb({},{},{})">{}</span>"#,
-                        color[0], color[1], color[2], escaped
-                    ));
-                }
-                result.push_str("<br>");
-            }
-        } else {
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    let c = self.chars[y * self.width + x];
-                    let char_str = c.to_string();
-                    result.push_str(&html_escape::encode_text(&char_str));
-                }
-                result.push_str("<br>");
-            }
-        }
-
-        result.push_str(
-            r#"</pre>
+    <pre>"#;
+        const FOOTER: &str = r#"</pre>
 </body>
-</html>"#,
-        );
+</html>"#;
 
+        let fragment = self.to_html_fragment();
+        let mut result = String::with_capacity(HEADER.len() + fragment.len() + FOOTER.len());
+        result.push_str(HEADER);
+        result.push_str(&fragment);
+        result.push_str(FOOTER);
         result
+    }
+}
+
+fn push_html_escaped(out: &mut String, c: char) {
+    match c {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&#39;"),
+        _ => out.push(c),
     }
 }
 
@@ -283,7 +311,6 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
-    #[cfg(feature = "cli")]
     #[test]
     fn test_to_ansi_emits_truecolor_escapes() {
         let result = AsciiResult {
@@ -300,7 +327,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "cli")]
     #[test]
     fn test_to_ansi_plain_when_uncolored() {
         let result = AsciiResult {
@@ -314,5 +340,41 @@ mod tests {
         let ansi = result.to_ansi();
         assert_eq!(ansi, result.to_plain_text());
         assert!(!ansi.contains('\x1b'));
+    }
+
+    #[test]
+    fn test_to_html_fragment_plain_and_escaped() {
+        let result = AsciiResult {
+            width: 2,
+            height: 2,
+            chars: vec!['<', ':', '8', '@'],
+            colors: vec![
+                Rgb([255, 0, 0]),
+                Rgb([0, 255, 0]),
+                Rgb([0, 0, 255]),
+                Rgb([1, 2, 3]),
+            ],
+            colored: false,
+        };
+
+        assert_eq!(result.to_html_fragment(), "&lt;:\n8@\n");
+    }
+
+    #[test]
+    fn test_to_html_fragment_colored_wraps_spans() {
+        let result = AsciiResult {
+            width: 2,
+            height: 1,
+            chars: vec!['.', '@'],
+            colors: vec![Rgb([255, 0, 0]), Rgb([0, 255, 0])],
+            colored: true,
+        };
+
+        let html = result.to_html_fragment();
+        assert_eq!(
+            html,
+            "<span style=\"color:rgb(255,0,0)\">.</span><span style=\"color:rgb(0,255,0)\">@</span><br>"
+        );
+        assert!(result.to_html().contains(&html));
     }
 }

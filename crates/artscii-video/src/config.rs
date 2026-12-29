@@ -1,3 +1,5 @@
+//! Video conversion configuration types.
+
 use std::path::PathBuf;
 
 use artscii_core::{ConvertConfig, DitheringStrategy};

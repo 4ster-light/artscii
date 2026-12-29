@@ -11,11 +11,9 @@ keywords = ["ascii", "art", "image", "library"]
 categories = ["multimedia::images"]
 
 [dependencies]
-artscii-core = { path = "../artscii-core" }
-html-escape = "0.3.1"
-image = "0.25.9"
-thiserror = "2.0.17"
+artscii-core.workspace = true
+image.workspace = true
+thiserror.workspace = true
 
-[features]
-default = []
-cli = ["artscii-core/cli"]
+[lints]
+workspace = true

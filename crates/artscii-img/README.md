@@ -12,7 +12,8 @@ Load an image and convert it to ASCII art.
 
 - [`convert_image`] — turn a [`DynamicImage`] into an [`AsciiResult`].
 - [`AsciiResult`] — the grid of characters, optional per-cell color, and
-  ready-made formatters: `to_plain_text()`, `to_ansi()`, `to_html()`.
+  ready-made formatters: `to_plain_text()`, `to_ansi()`, `to_html_fragment()`,
+  `to_html()`.
 - Re-exports of [`ConvertConfig`], [`DitheringStrategy`], [`ArtsciiError`] from
   `artscii-core`.
 
@@ -37,19 +38,10 @@ let result = convert_image(&img, &config)?;
 
 // Plain text, ANSI-colored terminal text, or a styled HTML document:
 let _text = result.to_plain_text();
-let _ansi = result.to_ansi();     // requires the `cli` feature
+let _ansi = result.to_ansi();
 let _html = result.to_html();
 # Ok::<(), artscii_img::ArtsciiImgError>(())
 ```
-
-## Features
-
-| Flag  | Effect                                             |
-| ----- | -------------------------------------------------- |
-| `cli` | Enables `to_ansi()` and `artscii-core/cli`.        |
-
-Leave `cli` disabled for server, WASM, or any other non-terminal environment —
-the rest of the crate compiles and works without it.
 
 ## Using from another Rust project
 

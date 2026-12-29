@@ -11,11 +11,12 @@ keywords = ["ascii", "art", "image", "cli", "terminal"]
 categories = ["command-line-utilities", "multimedia::images", "multimedia::video"]
 
 [dependencies]
-anyhow = "1.0.100"
-clap = { version = "4.5.53", features = ["derive", "color"] }
+anyhow.workspace = true
+clap.workspace = true
 colored = "3.0.0"
-artscii-img = { path = "../artscii-img", features = ["cli"] }
-artscii-video = { path = "../artscii-video", optional = true }
+artscii-core.workspace = true
+artscii-img.workspace = true
+artscii-video = { workspace = true, optional = true }
 
 [features]
 default = ["video", "audio"]
@@ -29,6 +30,10 @@ static-ffmpeg = ["artscii-video/static-ffmpeg"]
 [[bin]]
 name = "artscii"
 path = "src/main.rs"
+doc = false
+
+[lints]
+workspace = true
 
 # Prebuilt binaries are published to GitHub Releases with non-standard names.
 # The Linux assets are static musl builds with ffmpeg linked in, so they run on
@@ -41,7 +46,17 @@ pkg-url = "{ repo }/releases/download/v{ version }/artscii-linux-x86_64"
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "bin"
 
+[package.metadata.binstall.overrides.x86_64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/artscii-linux-x86_64"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "bin"
+
 [package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/artscii-linux-aarch64"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "bin"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-musl]
 pkg-url = "{ repo }/releases/download/v{ version }/artscii-linux-aarch64"
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "bin"

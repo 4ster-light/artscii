@@ -1,9 +1,11 @@
-use anyhow::{Context, Result, anyhow};
+//! Video decoding via FFmpeg and frame-to-ASCII conversion.
+
 use artscii_core::ConvertConfig;
 use artscii_img::{AsciiResult, convert_image};
 use ffmpeg_next as ffmpeg;
 use image::{DynamicImage, RgbImage};
 
+use crate::error::{ArtsciiVideoError, Result};
 use crate::{FrameConversion, VideoConfig, VideoConversion};
 
 /// Decode a video file using `ffmpeg` and convert every frame to ASCII.
@@ -13,19 +15,20 @@ use crate::{FrameConversion, VideoConfig, VideoConversion};
 /// [`artscii_img::convert_image`]. Returns a [`VideoConversion`] with all
 /// the converted frames.
 pub fn decode_video(config: &VideoConfig) -> Result<VideoConversion> {
-    config
-        .validate()
-        .context("invalid video conversion settings")?;
+    config.validate()?;
 
-    ffmpeg::init().context("failed to initialize ffmpeg")?;
+    ffmpeg::init().map_err(|err| ArtsciiVideoError::FfmpegInit(err.to_string()))?;
 
-    let mut ictx = ffmpeg::format::input(&config.input)
-        .with_context(|| format!("failed to open input video: {}", config.input.display()))?;
+    let mut ictx =
+        ffmpeg::format::input(&config.input).map_err(|source| ArtsciiVideoError::OpenInput {
+            path: config.input.clone(),
+            source,
+        })?;
 
     let input_stream = ictx
         .streams()
         .best(ffmpeg::media::Type::Video)
-        .ok_or_else(|| anyhow!("no video stream found"))?;
+        .ok_or(ArtsciiVideoError::NoVideoStream)?;
 
     let source_rate =
         rational_pair(input_stream.avg_frame_rate()).or_else(|| rational_pair(input_stream.rate()));
@@ -48,7 +51,7 @@ pub fn decode_video(config: &VideoConfig) -> Result<VideoConversion> {
     let mut rgb_frame = ffmpeg::util::frame::Video::empty();
     let convert = config.convert.clone();
 
-    for (frame_index, (stream, packet)) in ictx.packets().enumerate() {
+    for (stream, packet) in ictx.packets() {
         if stream.index() != stream_index {
             continue;
         }
@@ -57,7 +60,10 @@ pub fn decode_video(config: &VideoConfig) -> Result<VideoConversion> {
         while decoder.receive_frame(&mut decoded).is_ok() {
             scaler.run(&decoded, &mut rgb_frame)?;
             let ascii = frame_to_ascii(&rgb_frame, &convert)?;
-            frames.push(FrameConversion { frame_index, ascii });
+            frames.push(FrameConversion {
+                frame_index: frames.len(),
+                ascii,
+            });
         }
     }
 
@@ -99,13 +105,13 @@ fn frame_to_ascii(
     }
 
     let dynamic = DynamicImage::ImageRgb8(img);
-    convert_image(&dynamic, config).context("failed to convert frame to ASCII")
+    Ok(convert_image(&dynamic, config)?)
 }
 
 fn rational_pair(value: ffmpeg::Rational) -> Option<(i32, i32)> {
     let num = value.numerator();
     let den = value.denominator();
-    if num == 0 || den == 0 {
+    if num <= 0 || den <= 0 {
         None
     } else {
         Some((num, den))

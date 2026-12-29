@@ -15,6 +15,8 @@
 //! # Ok::<(), artscii_img::ArtsciiImgError>(())
 //! ```
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 pub mod converter;
 pub mod error;
 

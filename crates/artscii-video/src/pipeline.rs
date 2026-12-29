@@ -1,9 +1,11 @@
+//! High-level video conversion types and orchestration helpers.
+
 use std::path::Path;
 
-use anyhow::Result;
 use artscii_img::AsciiResult;
 
 use crate::config::{VideoConfig, VideoOutputMode};
+use crate::error::Result;
 
 /// A single converted video frame — an ASCII snapshot at a given index.
 #[derive(Debug)]
@@ -20,10 +22,15 @@ pub struct FrameConversion {
 /// and the detected (or configured) frame rate.
 #[derive(Debug)]
 pub struct VideoConversion {
+    /// Path to the source video file (used for optional audio playback/muxing).
     pub input: std::path::PathBuf,
+    /// Converted ASCII frames in presentation order.
     pub frames: Vec<FrameConversion>,
+    /// Target rendering mode (terminal, GIF, or MP4).
     pub output_mode: VideoOutputMode,
+    /// Whether the original audio track should be preserved or played back.
     pub preserve_audio: bool,
+    /// Rational `(numerator, denominator)` frame rate, if known.
     pub frame_rate: Option<(i32, i32)>,
 }
 

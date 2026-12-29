@@ -1,3 +1,5 @@
+//! Image loading and conversion error types.
+
 use thiserror::Error;
 
 use artscii_core::ArtsciiError;

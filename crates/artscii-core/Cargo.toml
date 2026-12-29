@@ -11,9 +11,7 @@ keywords = ["ascii", "art", "shared", "library"]
 categories = ["multimedia"]
 
 [dependencies]
-thiserror = "2.0.17"
-clap = { version = "4.5.53", features = ["derive", "color"], optional = true }
+thiserror.workspace = true
 
-[features]
-default = []
-cli = ["dep:clap"]
+[lints]
+workspace = true

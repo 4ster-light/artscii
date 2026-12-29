@@ -1,3 +1,5 @@
+//! Conversion configuration and parameter validation.
+
 /// Configuration for an image-to-ASCII conversion.
 ///
 /// All fields are public so they can be set directly or constructed from

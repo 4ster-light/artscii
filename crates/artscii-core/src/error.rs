@@ -1,12 +1,12 @@
+//! Shared error types for the ArtSCII workspace.
+
 use thiserror::Error;
 
 /// Errors that can occur during ArtSCII operations.
 ///
 /// This is the shared error type used across the workspace. Individual
-/// crates wrap it with their own error enums (e.g. [`ArtsciiImgError`]
-/// in `artscii-img`).
-///
-/// [`ArtsciiImgError`]: https://docs.rs/artscii-img/2.0.0/artscii_img/error/enum.ArtsciiImgError.html
+/// crates wrap it with their own error enums (e.g. `ArtsciiImgError`
+/// in `artscii-img` and `ArtsciiVideoError` in `artscii-video`).
 #[derive(Error, Debug)]
 pub enum ArtsciiError {
     /// Wraps a standard I/O error (file read failures, etc.).

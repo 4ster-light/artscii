@@ -1,13 +1,11 @@
-#[cfg(feature = "cli")]
-use clap::ValueEnum;
+//! Error-diffusion dithering algorithms for grayscale quantization.
 
 /// Dithering algorithm to apply before mapping brightness to characters.
 ///
 /// Dithering reduces banding by distributing quantization error to
 /// neighbouring pixels, producing smoother-looking results at the cost
 /// of some CPU time.
-#[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(feature = "cli", derive(ValueEnum))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DitheringStrategy {
     /// No dithering — raw brightness-to-character mapping.
     #[default]
