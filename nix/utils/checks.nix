@@ -84,7 +84,8 @@ _: {
           // {
             pname = "${binName}-doc";
             inherit version cargoArtifacts;
-            cargoExtraArgs = "--locked --workspace --exclude artscii-web --no-deps";
+            # craneLib.cargoDoc already appends `--no-deps` via `cargoDocExtraArgs`.
+            cargoExtraArgs = "--locked --workspace --exclude artscii-web";
             RUSTDOCFLAGS = "-D warnings";
           }
         );
