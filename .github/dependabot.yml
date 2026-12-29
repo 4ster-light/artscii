@@ -35,13 +35,16 @@ updates:
           - "*"
 
   # Workflow action tags. release.yml is only exercised at release time, so
-  # review those bumps before merging.
+  # review those bumps before merging. `dtolnay/rust-toolchain` uses branch/
+  # channel refs (`@master`, `@stable`) rather than semver releases.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "ci(deps)"
+    ignore:
+      - dependency-name: "dtolnay/rust-toolchain"
     groups:
       actions:
         patterns:
